@@ -118,6 +118,8 @@ type
     procedure Sync(UpdateText: boolean = True);
     function TextOf: string;
     procedure MeasureList;
+  protected
+    procedure DoShow; override;
   public
     constructor CreatePicker(AMode: TBCPickerMode;
       AShowColorList: boolean = False);
@@ -141,7 +143,32 @@ function ExecuteBCColorPicker(var AText: string;
 implementation
 
 uses
-  LCLIntf;
+  LCLIntf {$IFDEF LCLgtk2}, gtk2 {$ENDIF};
+
+{$IFDEF LCLgtk2}
+const
+  PickerComboName = 'BCColorPickerCombo';
+var
+  PickerComboStyleParsed: boolean = False;
+
+{ A GTK2 combo box pops up as a menu that puts the selected item over the
+  combo: with a long list and the selection in the middle, the part above the
+  first item is left empty. Show this combo's items as a list dropping down
+  under it instead. The style is matched by name on the LCL handle (the box
+  holding the GtkComboBox), so it applies to this combo only. }
+procedure UseListPopup(ACombo: TWinControl);
+begin
+  if not PickerComboStyleParsed then
+  begin
+    gtk_rc_parse_string(
+      'style "bccolorpickercombo" { GtkComboBox::appears-as-list = 1 }'#10 +
+      'widget "*' + PickerComboName + '*" style "bccolorpickercombo"');
+    PickerComboStyleParsed := True;
+  end;
+  gtk_widget_set_name(PGtkWidget(ACombo.Handle), PickerComboName);
+  gtk_widget_reset_rc_styles(PGtkWidget(ACombo.Handle));
+end;
+{$ENDIF}
 
 {$R *.lfm}
 
@@ -221,6 +248,17 @@ const
   NameSeparator = ' / ';
 
 { TBCColorPickerForm }
+
+procedure TBCColorPickerForm.DoShow;
+begin
+  inherited DoShow;
+  {$IFDEF LCLgtk2}
+  { here: the combo handle is recreated while the form is set up, and the
+    name the style is matched on would be lost with it }
+  if SystemColor <> nil then
+    UseListPopup(SystemColor);
+  {$ENDIF}
+end;
 
 constructor TBCColorPickerForm.CreatePicker(AMode: TBCPickerMode;
   AShowColorList: boolean);
