@@ -19,12 +19,15 @@ type
   private
     FTimer: TTimer;
     FExpected, FError: string;
-    FChecks, FPairs: integer;
+    FChecks, FPairs, FPickerConfirmations: integer;
+    FOpenPicker: boolean;
     procedure Check(OK: boolean; const MessageText: string);
     procedure Tick(Sender: TObject);
     procedure CheckPair(Color: TBCLinkedColor; OldColor: TColor; OldAlpha: byte);
     procedure CheckState(State: TBCButtonState);
     procedure CheckCombo(Combo: TBCComboBox);
+    procedure CheckAdditionalControls(AForm: TForm1);
+    procedure CheckLoadedForm(AForm: TForm1);
   public
     constructor Create;
     destructor Destroy; override;
@@ -57,9 +60,20 @@ procedure TPickerCheck.Tick(Sender: TObject);
 var
   Form: TCustomForm;
   Actual: string;
+  i: integer;
 begin
-  Form := Screen.ActiveCustomForm;
-  if not (Form is TBCColorPickerForm) then Exit;
+  // Creating/scaling a picker can process messages before its value is assigned.
+  // Use an open modal picker, not OS focus or a picker already being closed.
+  Form := nil;
+  for i := 0 to Screen.CustomFormCount-1 do
+    if (Screen.CustomForms[i] is TBCColorPickerForm) and
+      (fsModal in Screen.CustomForms[i].FormState) and
+      (Screen.CustomForms[i].ModalResult = mrNone) then
+    begin
+      Form := Screen.CustomForms[i];
+      break;
+    end;
+  if Form = nil then Exit;
   FTimer.Enabled := False;
   try
     Actual := TEdit(Form.FindComponent('ColorText')).Text;
@@ -84,7 +98,14 @@ begin
   Value := TBCColorValue.New(OldColor, OldAlpha);
   Check(Color.SameValueAs(Value), 'linked value differs from loaded legacy pair');
   FExpected := BCToStr(Value);
+  if FPairs mod 25 = 0 then
+  begin
+    WriteLn('Checking legacy colour pair ', FPairs, ': ', FExpected);
+    Flush(Output);
+  end;
   Check(TryStrToBC(FExpected, Parsed) and (Parsed = Value), 'text roundtrip: ' + FExpected);
+  if not FOpenPicker then Exit;
+  Inc(FPickerConfirmations);
   FError := '';
   FTimer.Enabled := True;
   Accepted := ExecuteBCColorPicker(Color);
@@ -123,7 +144,34 @@ begin
   CheckState(Combo.StateClicked);
 end;
 
-procedure TPickerCheck.Run(AForm: TForm1);
+procedure TPickerCheck.CheckAdditionalControls(AForm: TForm1);
+begin
+  with AForm do
+  begin
+    Check((LegacyShape.FillColor = clRed) and (LegacyShape.FillOpacity = 0), 'literal transparent shape fill');
+    Check((LegacyShape.BorderColor = clHighlight) and (LegacyShape.BorderOpacity = 255), 'literal shape border');
+    Check((LegacyKnob.PositionColor = clHotLight) and (LegacyKnob.PositionOpacity = 1), 'literal knob alpha 1');
+    Check((LegacySpinner.PositionSettings.FillColor = 197121) and
+      (LegacySpinner.PositionSettings.Opacity = 254), 'literal spinner alpha 254');
+    Check((LegacySVG.Color = clForm) and (LegacySVG.ColorOpacity = 128), 'literal SVG background');
+    Check((LegacyLED.BorderColor = clDefault) and (LegacyLED.BorderOpacity = 0) and
+      (LegacyLED.FillOpacity = 76), 'literal LED border and independent fill alpha');
+    Check((LegacyChecks.FocusBorderColor = clMenuHighlight) and
+      (LegacyChecks.FocusBorderOpacity = 178), 'literal checklist focus border');
+    Check((LegacyChecks.Items.Count = 2) and (LegacyChecks.Items[0] = 'A') and
+      (LegacyChecks.Items[1] = 'B'), 'literal checklist items');
+    CheckPair(LegacyShape.FillAlphaColor, clRed, 0);
+    CheckPair(LegacyShape.BorderAlphaColor, clHighlight, 255);
+    CheckPair(LegacyKnob.PositionAlphaColor, clHotLight, 1);
+    CheckPair(LegacySpinner.PositionSettings.FillAlphaColor, 197121, 254);
+    CheckPair(LegacySVG.AlphaColor, clForm, 128);
+    CheckPair(LegacyLED.BorderAlphaColor, clDefault, 0);
+    CheckPair(LegacyChecks.FocusBorderAlphaColor, clMenuHighlight, 178);
+    Check(LegacyLED.FillOpacity = 76, 'editing LED border leaves fill opacity alone');
+  end;
+end;
+
+procedure TPickerCheck.CheckLoadedForm(AForm: TForm1);
 begin
   Check(AForm.BCComboBox1.FocusBorderColor = 3368601, 'literal focus color');
   Check(AForm.BCComboBox1.FocusBorderOpacity = 200, 'literal focus opacity');
@@ -134,8 +182,45 @@ begin
   CheckCombo(AForm.BCComboBox2);
   CheckCombo(AForm.BCComboBox3);
   CheckCombo(AForm.BCComboBox4);
+  CheckAdditionalControls(AForm);
+end;
+
+procedure TPickerCheck.Run(AForm: TForm1);
+var
+  BinaryStream, TextStream: TMemoryStream;
+  SavedText: string;
+  Reloaded: TForm1;
+begin
+  FOpenPicker := True;
+  CheckLoadedForm(AForm);
+  WriteLn('Picker confirmations completed; saving and reloading the legacy form.');
+  Flush(Output);
+  BinaryStream := TMemoryStream.Create;
+  TextStream := TMemoryStream.Create;
+  Reloaded := nil;
+  try
+    BinaryStream.WriteComponent(AForm);
+    BinaryStream.Position := 0;
+    ObjectBinaryToText(BinaryStream, TextStream);
+    SetLength(SavedText, TextStream.Size);
+    if Length(SavedText) > 0 then
+    begin
+      TextStream.Position := 0;
+      TextStream.ReadBuffer(SavedText[1], Length(SavedText));
+    end;
+    Check(Pos('AlphaColor', SavedText) = 0, 'linked adapters are not written to LFM');
+    Reloaded := TForm1.CreateNew(nil);
+    BinaryStream.Position := 0;
+    BinaryStream.ReadComponent(Reloaded);
+    FOpenPicker := False;
+    CheckLoadedForm(Reloaded);
+  finally
+    Reloaded.Free;
+    TextStream.Free;
+    BinaryStream.Free;
+  end;
   WriteLn('PASS: ', FChecks, ' checks; ', FPairs,
-    ' loaded legacy pairs opened and confirmed in picker');
+    ' linked pair checks; ', FPickerConfirmations, ' picker confirmations');
 end;
 
 procedure RunLegacyColorChecks(AForm: TForm1);

@@ -2,10 +2,10 @@ object Form1: TForm1
   Left = 525
   Height = 330
   Top = 243
-  Width = 300
+  Width = 720
   Caption = 'BCComboBox - legacy colors in LFM'
   ClientHeight = 330
-  ClientWidth = 300
+  ClientWidth = 720
   LCLVersion = '4.9.0.0'
   object Label1: TLabel
     Left = 16
@@ -458,5 +458,65 @@ object Form1: TForm1
     StateNormal.FontEx.Style = [fsBold]
     StaticButton = False
     TabOrder = 3
+  end
+  object ExtraLabel: TLabel
+    Left = 320
+    Top = 16
+    Caption = '5. Other controls loaded with legacy colour properties'
+  end
+  object LegacyShape: TBGRAShape
+    Left = 320
+    Top = 40
+    Width = 80
+    Height = 50
+    FillColor = clRed
+    FillOpacity = 0
+    BorderColor = clHighlight
+    BorderOpacity = 255
+  end
+  object LegacyKnob: TBGRAKnob
+    Left = 430
+    Top = 40
+    Width = 70
+    Height = 70
+    PositionColor = clHotLight
+    PositionOpacity = 1
+  end
+  object LegacySpinner: TSuperSpinner
+    Left = 530
+    Top = 40
+    Width = 70
+    Height = 70
+    PositionSettings.FillColor = 197121
+    PositionSettings.Opacity = 254
+  end
+  object LegacySVG: TBCSVGViewer
+    Left = 320
+    Top = 130
+    Width = 80
+    Height = 50
+    Color = clForm
+    ColorOpacity = 128
+  end
+  object LegacyLED: TSuperLED
+    Left = 430
+    Top = 130
+    Width = 60
+    Height = 60
+    BorderColor = clDefault
+    BorderOpacity = 0
+    FillOpacity = 76
+  end
+  object LegacyChecks: TBCCheckComboBox
+    Left = 320
+    Top = 240
+    Width = 260
+    Height = 32
+    Items.Strings = (
+      'A'
+      'B'
+    )
+    FocusBorderColor = clMenuHighlight
+    FocusBorderOpacity = 178
   end
 end
