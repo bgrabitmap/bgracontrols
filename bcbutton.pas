@@ -299,7 +299,8 @@ type
     property Action;
     property Align;
     property Anchors;
-    { Click to edit the style. Available when editing only. If you want to stream the style from a file at runtime please use LoadFromFile and SaveToFile methods. }
+    { Opens the style editor in the Object Inspector. At runtime, use
+      BCRTTI.LoadStyle(Self, FileName) to load a style file. }
     property AssignStyle;
     property AutoSize;
     { The style of the button when pressed. }
