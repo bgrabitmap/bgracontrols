@@ -9,6 +9,8 @@ uses
 begin
   RequireDerivedFormResource := True;
   Application.Scaled := True;
+  // Fail the automated run instead of opening a blocking exception dialog.
+  Application.CaptureExceptions := False;
   Application.Initialize;
   try
     Application.CreateForm(TForm1, Form1);
@@ -21,7 +23,10 @@ begin
       end;
     end
     else
+    begin
+      Form1.PrepareCompatibilityDemo;
       Application.Run;
+    end;
   except
     on E: Exception do
     begin
