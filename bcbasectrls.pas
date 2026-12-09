@@ -455,7 +455,8 @@ type
     FAssignStyle: TBCStyleDummyProperty;
   protected
     function GetStyleExtension: String; virtual; abstract;
-    // Dummy property for access to style editor dialog
+    // Design-time entry point for the style editor; reading it opens no dialog.
+    // At runtime, use BCRTTI.LoadStyle(Self, FileName) to load a style file.
     property AssignStyle: TBCStyleDummyProperty read FAssignStyle;
   public
     constructor Create(AOwner: TComponent); override;
@@ -509,7 +510,8 @@ type
     FAssignStyle: TBCStyleDummyProperty;
   protected
     function GetStyleExtension: String; virtual; abstract;
-    // Dummy property for access to style editor dialog
+    // Design-time entry point for the style editor; reading it opens no dialog.
+    // At runtime, use BCRTTI.LoadStyle(Self, FileName) to load a style file.
     property AssignStyle: TBCStyleDummyProperty read FAssignStyle;
   public
     constructor Create(AOwner: TComponent); override;
