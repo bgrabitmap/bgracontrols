@@ -365,6 +365,9 @@ type
   protected
     FControl: TControl;
     procedure Change(AData: PtrInt = 0); virtual;
+    { The control, as in TControlBorderSpacing: the IDE walks the owners up
+      to the designed form to mark it modified after a dialog editor. }
+    function GetOwner: TPersistent; override;
   public
     constructor Create(AControl: TControl); virtual;
   public
@@ -452,7 +455,8 @@ type
     FAssignStyle: TBCStyleDummyProperty;
   protected
     function GetStyleExtension: String; virtual; abstract;
-    // Dummy property for access to style editor dialog
+    // Design-time entry point for the style editor; reading it opens no dialog.
+    // At runtime, use BCRTTI.LoadStyle(Self, FileName) to load a style file.
     property AssignStyle: TBCStyleDummyProperty read FAssignStyle;
   public
     constructor Create(AOwner: TComponent); override;
@@ -506,7 +510,8 @@ type
     FAssignStyle: TBCStyleDummyProperty;
   protected
     function GetStyleExtension: String; virtual; abstract;
-    // Dummy property for access to style editor dialog
+    // Design-time entry point for the style editor; reading it opens no dialog.
+    // At runtime, use BCRTTI.LoadStyle(Self, FileName) to load a style file.
     property AssignStyle: TBCStyleDummyProperty read FAssignStyle;
   public
     constructor Create(AOwner: TComponent); override;
@@ -644,6 +649,11 @@ begin
   FControl := AControl;
 
   inherited Create;
+end;
+
+function TBCProperty.GetOwner: TPersistent;
+begin
+  Result := FControl;
 end;
 
 { TBCGraphicControl }

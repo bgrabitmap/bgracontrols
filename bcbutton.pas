@@ -299,7 +299,8 @@ type
     property Action;
     property Align;
     property Anchors;
-    { Click to edit the style. Available when editing only. If you want to stream the style from a file at runtime please use LoadFromFile and SaveToFile methods. }
+    { Opens the style editor in the Object Inspector. At runtime, use
+      BCRTTI.LoadStyle(Self, FileName) to load a style file. }
     property AssignStyle;
     property AutoSize;
     { The style of the button when pressed. }
@@ -771,6 +772,10 @@ begin
     scaledState := TBCButtonState.Create(nil);
     scaledState.Assign(AState);
     scaledState.Scale(FRenderScale, false);
+    // A default system font is already measured at the current screen DPI.
+    // Keep canvas/Retina scaling, but do not apply the screen DPI a second time.
+    if Scaled and (AState.FontEx.Height = 0) then
+      scaledState.FontEx.Height := Round(scaledState.FontEx.Height * FCanvasScale / FRenderScale);
     scaledRounding := TBCRounding.Create(nil);
     scaledRounding.Assign(Rounding);
     scaledRounding.Scale(FRenderScale);
@@ -1217,6 +1222,8 @@ begin
     scaledFont := TBCFont.Create(nil);
     scaledFont.Assign(FStateNormal.FontEx);
     scaledFont.Scale(FRenderScale, false);
+    if Scaled and (FStateNormal.FontEx.Height = 0) then
+      scaledFont.Height := Round(scaledFont.Height * FCanvasScale / FRenderScale);
     ownScaledFont := true;
   end else
   begin
