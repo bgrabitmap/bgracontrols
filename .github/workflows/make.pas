@@ -109,7 +109,9 @@ uses
     else
     begin
       ExitCode += 1;
-      OutLog(etError, SelectString(Result, '(Fatal|Error|/ld(\.[a-z]+)?):'));
+      // Also show the linker output (ld may be prefixed, e.g. x86_64-linux-gnu-ld.bfd)
+      OutLog(etError, SelectString(Result,
+        '(Fatal|Error:|(^|[/-])ld(\.[a-z]+)?:|undefined reference|cannot find|collect2)'));
     end;
   end;
 
@@ -193,10 +195,12 @@ uses
         if not Result.Contains('backup') and
           not Result.Contains(DirectorySeparator + 'use' + DirectorySeparator)
           {$IFDEF MSWINDOWS}
-          // This library pulls the LCL (through BGRABitmapPack) without a
+          // These libraries pull the LCL (through BGRABitmapPack) without a
           // widgetset: the Windows linker reports the WSRegister* symbols as
           // undefined, while a Linux shared library accepts them.
           and not Result.Contains('bgra_pascalscript_library.lpi')
+          and not Result.Contains('grayscale.lpi')
+          and not Result.Contains('invert.lpi')
           {$ENDIF}
           then
           BuildProject(Result);

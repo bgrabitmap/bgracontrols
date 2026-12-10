@@ -37,7 +37,9 @@ jobs:
         shell: bash
         run: |
           set -xeuo pipefail
-          sudo bash -c 'apt-get update; apt-get install -y lazarus libxtst-dev' >/dev/null
+          sudo bash -c 'apt-get update; apt-get install -y lazarus libgtk2.0-dev libxtst-dev' >/dev/null
+          # Some regression tests expect BGRABitmap next to BGRAControls
+          ln -sfn "$PWD/use/bgrabitmap" ../bgrabitmap
           instantfpc -Fu/usr/lib/lazarus/*/components/lazutils \
             .github/workflows/make.pas build
 
@@ -73,5 +75,7 @@ jobs:
           $Env:PATH+=';C:\Lazarus\fpc\3.2.2\bin\x86_64-win64'
           (Get-Command 'lazbuild').Source | Out-Host
           (Get-Command 'instantfpc').Source | Out-Host
+          # Some regression tests expect BGRABitmap next to BGRAControls
+          New-Item -ItemType Junction -Path ..\bgrabitmap -Target "$PWD\use\bgrabitmap" | Out-Null
           instantfpc '-FuC:\Lazarus\components\lazutils' .github/workflows/make.pas build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
