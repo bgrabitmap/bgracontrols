@@ -9,11 +9,8 @@ uses
   StrUtils,
   FileUtil,
   Zipper,
-  fphttpclient,
   RegExpr,
-  openssl,
   LazUTF8,
-  opensslsockets,
   eventlog,
   Process;
 
@@ -77,6 +74,8 @@ uses
     Last: integer;
   begin
     OutLog(etDebug, #9'add:'#9 + Path);
+    // Windows finds a DLL next to its host program: no installation needed
+    {$IFDEF UNIX}
     List := Path.Split(DirectorySeparator);
     Last := High(List);
     if not FileExists(LibPath + List[Last]) then
@@ -87,6 +86,7 @@ uses
         ExitCode += 1;
         OutLog(etError, Result);
       end;
+    {$ENDIF}
   end;
 
   function BuildProject(const Path: string): string;
@@ -94,8 +94,9 @@ uses
     Text: string;
   begin
     OutLog(etDebug, 'Build from:'#9 + Path);
+    // Without --recursive, packages are compiled once instead of for every project
     if RunCommand('lazbuild',
-      ['--build-all', '--recursive', '--no-write-project', Path], Result, [poStderrToOutPut]) then
+      ['--build-all', '--no-write-project', Path], Result, [poStderrToOutPut]) then
     begin
       Result := SelectString(Result, 'Linking').Split(' ')[2].Replace(LineEnding, EmptyStr);
       OutLog(etInfo, #9'to:'#9 + Result);
@@ -112,25 +113,18 @@ uses
     end;
   end;
 
+  // curl is available on Linux, macOS and Windows 10+, and does not depend on
+  // finding OpenSSL libraries compatible with fphttpclient (missing on Windows)
   function DownloadFile(const Uri: string): string;
   var
-    OutFile: TStream;
+    CommandOutput: string;
   begin
-    InitSSLInterface;
     Result := GetTempFileName;
-    OutFile := TFileStream.Create(Result, fmCreate or fmOpenWrite);
-    with TFPHttpClient.Create(nil) do
-    begin
-      try
-        AddHeader('User-Agent', 'Mozilla/5.0 (compatible; fpweb)');
-        AllowRedirect := True;
-        Get(Uri, OutFile);
-        OutLog(etDebug, 'Download from %s to %s'.Format([Uri, Result]));
-      finally
-        Free;
-        OutFile.Free;
-      end;
-    end;
+    if RunCommand('curl', ['--fail', '--silent', '--show-error', '--location',
+      '--output', Result, Uri], CommandOutput, [poStderrToOutPut]) then
+      OutLog(etDebug, 'Download from %s to %s'.Format([Uri, Result]))
+    else
+      raise Exception.Create('Download from %s failed: %s'.Format([Uri, CommandOutput]));
   end;
 
   procedure UnZip(const ZipFile, ZipPath: string);
@@ -196,7 +190,8 @@ uses
       List := FindAllFiles(Target, '*.lpi');
       List.Sort;
       for Result in List do
-        if not Result.Contains('backup') and not Result.Contains('/use/') then
+        if not Result.Contains('backup') and
+          not Result.Contains(DirectorySeparator + 'use' + DirectorySeparator) then
           BuildProject(Result);
     finally
       List.Free;
@@ -208,7 +203,8 @@ uses
 
 begin
   try
-    BuildAll('.', ['UEControls']);
+    // OPM package names are case sensitive
+    BuildAll('.', ['uEControls']);
 	OutLog(etDebug,     '------------');
     case ExitCode of
       0: OutLog(etInfo, 'No Errors 😊');
@@ -218,6 +214,10 @@ begin
 	OutLog(etDebug,     '------------');
   except
     on E: Exception do
-      Writeln(E.ClassName, #9, E.Message);
+    begin
+      // Make the CI job fail instead of reporting success
+      ExitCode := 1;
+      OutLog(etError, E.ClassName + #9 + E.Message);
+    end;
   end;
 end.
