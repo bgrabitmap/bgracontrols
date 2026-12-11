@@ -1736,7 +1736,7 @@ end;
 
 procedure TAlphaDriver.Tick(Sender: TObject);
 var F: TCustomForm; L: TComboBox; W: TPaintBox; I: integer; P: TBGRAPixel;
-  N: string;
+  N, T: string; NamePixel, TextPixel: TBGRAPixel;
 
   procedure CheckOpacity(A: byte; const Expected: string);
   begin
@@ -1852,9 +1852,17 @@ begin
             N := L.Items[I];
             if Pos(' / ', N) > 0 then
               N := Copy(N, 1, Pos(' / ', N) - 1);
-            Check(Pos(LowerCase(N), LowerCase(TEdit(F.FindComponent('ColorText')).Text)) > 0,
-              'wheel list item ' + L.Items[I] + ' matches the value ' +
-              TEdit(F.FindComponent('ColorText')).Text);
+            { the value keeps an LCL name ('clSilver 78%'), but a CSS name
+              without LCL identifier is written as hex when translucent
+              ('#DCDCDCC8' for gainsboro) }
+            T := TEdit(F.FindComponent('ColorText')).Text;
+            NamePixel := StrToBGRA(N, BGRAPixelTransparent);
+            TextPixel := StrToBGRA(T, BGRAPixelTransparent);
+            Check((Pos(LowerCase(N), LowerCase(T)) > 0) or
+              ((NamePixel.alpha <> 0) and (TextPixel.alpha <> 0) and
+               (NamePixel.red = TextPixel.red) and (NamePixel.green = TextPixel.green) and
+               (NamePixel.blue = TextPixel.blue)),
+              'wheel list item ' + L.Items[I] + ' matches the value ' + T);
           end;
         end;
       aaSpinAlpha:
