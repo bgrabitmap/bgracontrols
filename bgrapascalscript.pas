@@ -129,13 +129,17 @@ begin
   Result := High(BitmapArray);
 end;
 
+// A typecast such as TBGRAPixel(AColor) would go through the TColor
+// conversion operator of TBGRAPixel (red and blue swapped, alpha lost),
+// so channels are copied one by one, whatever the pixel order and endianness
 function BGRAColorToBGRAPixel(AColor: TBGRAColor): TBGRAPixel;
 begin
-  Result := TBGRAPixel(
-{$IFDEF ENDIAN_BIG}
-    SwapEndian
-{$ENDIF}
-    (AColor));
+  Result := BGRA(getRed(AColor), getGreen(AColor), getBlue(AColor), getAlpha(AColor));
+end;
+
+function BGRAPixelToBGRAColor(APixel: TBGRAPixel): TBGRAColor;
+begin
+  Result := rgba(APixel.red, APixel.green, APixel.blue, APixel.alpha);
 end;
 
 function rgb(red, green, blue: byte): TBGRAColor;
@@ -223,31 +227,19 @@ end;
 procedure bgra_Fill(id: integer; AColor: TBGRAColor);
 begin
   if Assigned(BitmapArray[id]) then
-    BitmapArray[id].Fill(TBGRAPixel(
-{$IFDEF ENDIAN_BIG}
-      SwapEndian
-{$ENDIF}
-      (AColor)));
+    BitmapArray[id].Fill(BGRAColorToBGRAPixel(AColor));
 end;
 
 procedure bgra_SetPixel(id: integer; x, y: integer; AColor: TBGRAColor);
 begin
   if Assigned(BitmapArray[id]) then
-    BitmapArray[id].SetPixel(x, y, TBGRAPixel(
-{$IFDEF ENDIAN_BIG}
-      SwapEndian
-{$ENDIF}
-      (AColor)));
+    BitmapArray[id].SetPixel(x, y, BGRAColorToBGRAPixel(AColor));
 end;
 
 function bgra_GetPixel(id: integer; x, y: integer): TBGRAColor;
 begin
   if Assigned(BitmapArray[id]) then
-    Result :=
-{$IFDEF ENDIAN_BIG}
-      SwapEndian
-{$ENDIF}
-      (TBGRAColor(BitmapArray[id].GetPixel(x, y)))
+    Result := BGRAPixelToBGRAColor(BitmapArray[id].GetPixel(x, y))
   else
     Result := 0;
 end;
