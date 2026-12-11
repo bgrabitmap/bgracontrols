@@ -110,10 +110,10 @@ uses
         ExitCode += 1;
         OutLog(etError, TestOutput + LineEnding + 'Timeout after %d s'.Format([TimeoutMs div 1000]));
       end
-      else if Test.ExitStatus <> 0 then
+      else if Test.ExitCode <> 0 then
       begin
         ExitCode += 1;
-        OutLog(etError, TestOutput + LineEnding + 'Exit code %d'.Format([Test.ExitStatus]));
+        OutLog(etError, TestOutput + LineEnding + 'Exit code %d'.Format([Test.ExitCode]));
       end
       else
         OutLog(etInfo, #9'success!');
