@@ -193,16 +193,7 @@ uses
       List.Sort;
       for Result in List do
         if not Result.Contains('backup') and
-          not Result.Contains(DirectorySeparator + 'use' + DirectorySeparator)
-          {$IFDEF MSWINDOWS}
-          // These libraries pull the LCL (through BGRABitmapPack) without a
-          // widgetset: the Windows linker reports the WSRegister* symbols as
-          // undefined, while a Linux shared library accepts them.
-          and not Result.Contains('bgra_pascalscript_library.lpi')
-          and not Result.Contains('grayscale.lpi')
-          and not Result.Contains('invert.lpi')
-          {$ENDIF}
-          then
+          not Result.Contains(DirectorySeparator + 'use' + DirectorySeparator) then
           BuildProject(Result);
     finally
       List.Free;
