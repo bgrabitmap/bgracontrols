@@ -1737,6 +1737,7 @@ end;
 procedure TAlphaDriver.Tick(Sender: TObject);
 var F: TCustomForm; L: TComboBox; W: TPaintBox; I: integer; P: TBGRAPixel;
   N: string;
+  Named, Displayed: TBGRAPixel;
 
   procedure CheckOpacity(A: byte; const Expected: string);
   begin
@@ -1852,9 +1853,13 @@ begin
             N := L.Items[I];
             if Pos(' / ', N) > 0 then
               N := Copy(N, 1, Pos(' / ', N) - 1);
-            Check(Pos(LowerCase(N), LowerCase(TEdit(F.FindComponent('ColorText')).Text)) > 0,
-              'wheel list item ' + L.Items[I] + ' matches the value ' +
-              TEdit(F.FindComponent('ColorText')).Text);
+            Check(TryCSSColor(N, Named), 'unknown CSS color in wheel list: ' + N);
+            N := TEdit(F.FindComponent('ColorText')).Text;
+            Check(TryBCColor(N, Displayed), 'invalid wheel RGBA value: ' + N);
+            Check((Displayed.red = Named.red) and (Displayed.green = Named.green) and
+              (Displayed.blue = Named.blue),
+              'wheel list item ' + L.Items[I] + ' matches the RGB value ' + N);
+            Check(Displayed.alpha = 200, 'wheel preserves the initial opacity: ' + N);
           end;
         end;
       aaSpinAlpha:
