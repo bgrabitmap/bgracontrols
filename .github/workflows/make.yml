@@ -37,11 +37,13 @@ jobs:
         shell: bash
         run: |
           set -xeuo pipefail
-          sudo bash -c 'apt-get update; apt-get install -y lazarus libgtk2.0-dev libxtst-dev' >/dev/null
+          sudo bash -c 'apt-get update; apt-get install -y lazarus libgtk2.0-dev libxtst-dev xvfb' >/dev/null
           # Some regression tests expect BGRABitmap next to BGRAControls
           ln -sfn "$PWD/use/bgrabitmap" ../bgrabitmap
-          instantfpc -Fu/usr/lib/lazarus/*/components/lazutils \
-            .github/workflows/make.pas build
+          # Regression tests using the LCL need a display
+          xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
+            instantfpc -Fu/usr/lib/lazarus/*/components/lazutils \
+              .github/workflows/make.pas build
 
       - name: Get Lazarus installer from cache on Windows
         if: runner.os == 'Windows'

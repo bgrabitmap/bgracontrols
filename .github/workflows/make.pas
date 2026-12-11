@@ -66,6 +66,62 @@ uses
     end;
   end;
 
+  // Regression tests that are not FPCUnit programs print PASS or FAIL and
+  // return a nonzero exit code on failure. They use the LCL: on Linux, the
+  // build runs under Xvfb. A test that hangs is stopped after a timeout.
+  procedure RunRegressionTest(const Path: string);
+  const
+    TimeoutMs = 300000;
+  var
+    Test: TProcess;
+    Buffer: array[0..4095] of char;
+    Count: integer;
+    Chunk, TestOutput: string;
+    Started: QWord;
+    TimedOut: boolean;
+  begin
+    OutLog(etDebug, #9'run:'#9 + Path);
+    TestOutput := EmptyStr;
+    Test := TProcess.Create(nil);
+    try
+      Test.Executable := Path;
+      Test.CurrentDirectory := ExtractFileDir(Path);
+      // The SVG compatibility test reads a legacy form given as argument
+      if FileExists(Test.CurrentDirectory + DirectorySeparator + 'legacy.lfm') then
+        Test.Parameters.Add('legacy.lfm');
+      Test.Options := [poUsePipes, poStderrToOutPut];
+      Test.Execute;
+      Started := GetTickCount64;
+      repeat
+        Count := 0;
+        if Test.Output.NumBytesAvailable > 0 then
+        begin
+          Count := Test.Output.Read(Buffer, SizeOf(Buffer));
+          SetString(Chunk, PChar(@Buffer[0]), Count);
+          TestOutput += Chunk;
+        end;
+        TimedOut := Test.Running and (GetTickCount64 - Started > TimeoutMs);
+        if Count = 0 then
+          Sleep(50);
+      until TimedOut or (not Test.Running and (Test.Output.NumBytesAvailable = 0));
+      if TimedOut then
+      begin
+        Test.Terminate(1);
+        ExitCode += 1;
+        OutLog(etError, TestOutput + LineEnding + 'Timeout after %d s'.Format([TimeoutMs div 1000]));
+      end
+      else if Test.ExitStatus <> 0 then
+      begin
+        ExitCode += 1;
+        OutLog(etError, TestOutput + LineEnding + 'Exit code %d'.Format([Test.ExitStatus]));
+      end
+      else
+        OutLog(etInfo, #9'success!');
+    finally
+      Test.Free;
+    end;
+  end;
+
   function AddDDL(const Path: String): string;
   const
     LibPath: string = '/usr/lib/';
@@ -103,6 +159,9 @@ uses
       Text := ReadFileToString(Path.Replace('.lpi', '.lpr'));
       if Text.Contains('program') and Text.Contains('consoletestrunner') then
         RunTest(Result)
+      else if Text.Contains('program') and Path.Contains(
+        DirectorySeparator + 'regression' + DirectorySeparator) then
+        RunRegressionTest(Result)
       else if Text.Contains('library') and Text.Contains('exports') then
         AddDDL(Result)
     end
