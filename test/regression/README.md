@@ -31,5 +31,6 @@ test briefly shows a window. See the individual READMEs for details.
 
 The FPCUnit tests are the exception: they are built with the `nogui` widgetset
 (set in their `.lpi`) and need no display, so `.github/workflows/make.pas`
-builds and runs them on CI (`--all --format=plain`). It only compiles the
-other tests.
+builds and runs them on CI (`--all --format=plain`). It also runs the other
+tests, on Windows and on Linux under Xvfb (GTK2), and fails on a nonzero exit
+code or after 5 minutes.

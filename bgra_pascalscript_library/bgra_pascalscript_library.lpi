@@ -90,13 +90,10 @@
         <FormatVersion Value="1"/>
       </local>
     </RunParams>
-    <RequiredPackages Count="2">
+    <RequiredPackages Count="1">
       <Item1>
-        <PackageName Value="bgrapascalscriptcomponent"/>
-      </Item1>
-      <Item2>
         <PackageName Value="BGRABitmapPack4NoGUI"/>
-      </Item2>
+      </Item1>
     </RequiredPackages>
     <Units Count="2">
       <Unit0>
