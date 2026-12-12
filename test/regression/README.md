@@ -18,6 +18,7 @@ in the other `test/` directories.
 | [`color_svg`](color_svg/README.md) | BC color parser compared with BGRABitmap and SVG rendering (FPCUnit) |
 | [`color_editor`](color_editor/README.md) | Color API, LFM streaming, property editors and automated picker OK/Cancel |
 | [`legacy_colors`](legacy_colors/README.md) | Legacy TColor + opacity LFM pairs of BCComboBox read through the picker |
+| `pascalscript_colors` | `TBGRAColor` conversions of `BGRAPascalScript` (pixels, fill, alpha) (FPCUnit) |
 
 Open each `.lpi` in Lazarus with the local BGRABitmap/BGRAControls packages
 registered. Alternatively, run `lazbuild project.lpi` followed by the executable
