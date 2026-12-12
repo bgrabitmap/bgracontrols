@@ -9,11 +9,8 @@ uses
   StrUtils,
   FileUtil,
   Zipper,
-  fphttpclient,
   RegExpr,
-  openssl,
   LazUTF8,
-  opensslsockets,
   eventlog,
   Process;
 
@@ -69,6 +66,62 @@ uses
     end;
   end;
 
+  // Regression tests that are not FPCUnit programs print PASS or FAIL and
+  // return a nonzero exit code on failure. They use the LCL: on Linux, the
+  // build runs under Xvfb. A test that hangs is stopped after a timeout.
+  procedure RunRegressionTest(const Path: string);
+  const
+    TimeoutMs = 300000;
+  var
+    Test: TProcess;
+    Buffer: array[0..4095] of char;
+    Count: integer;
+    Chunk, TestOutput: string;
+    Started: QWord;
+    TimedOut: boolean;
+  begin
+    OutLog(etDebug, #9'run:'#9 + Path);
+    TestOutput := EmptyStr;
+    Test := TProcess.Create(nil);
+    try
+      Test.Executable := Path;
+      Test.CurrentDirectory := ExtractFileDir(Path);
+      // The SVG compatibility test reads a legacy form given as argument
+      if FileExists(Test.CurrentDirectory + DirectorySeparator + 'legacy.lfm') then
+        Test.Parameters.Add('legacy.lfm');
+      Test.Options := [poUsePipes, poStderrToOutPut];
+      Test.Execute;
+      Started := GetTickCount64;
+      repeat
+        Count := 0;
+        if Test.Output.NumBytesAvailable > 0 then
+        begin
+          Count := Test.Output.Read(Buffer, SizeOf(Buffer));
+          SetString(Chunk, PChar(@Buffer[0]), Count);
+          TestOutput += Chunk;
+        end;
+        TimedOut := Test.Running and (GetTickCount64 - Started > TimeoutMs);
+        if Count = 0 then
+          Sleep(50);
+      until TimedOut or (not Test.Running and (Test.Output.NumBytesAvailable = 0));
+      if TimedOut then
+      begin
+        Test.Terminate(1);
+        ExitCode += 1;
+        OutLog(etError, TestOutput + LineEnding + 'Timeout after %d s'.Format([TimeoutMs div 1000]));
+      end
+      else if Test.ExitCode <> 0 then
+      begin
+        ExitCode += 1;
+        OutLog(etError, TestOutput + LineEnding + 'Exit code %d'.Format([Test.ExitCode]));
+      end
+      else
+        OutLog(etInfo, #9'success!');
+    finally
+      Test.Free;
+    end;
+  end;
+
   function AddDDL(const Path: String): string;
   const
     LibPath: string = '/usr/lib/';
@@ -77,6 +130,8 @@ uses
     Last: integer;
   begin
     OutLog(etDebug, #9'add:'#9 + Path);
+    // Windows finds a DLL next to its host program: no installation needed
+    {$IFDEF UNIX}
     List := Path.Split(DirectorySeparator);
     Last := High(List);
     if not FileExists(LibPath + List[Last]) then
@@ -87,6 +142,7 @@ uses
         ExitCode += 1;
         OutLog(etError, Result);
       end;
+    {$ENDIF}
   end;
 
   function BuildProject(const Path: string): string;
@@ -94,43 +150,42 @@ uses
     Text: string;
   begin
     OutLog(etDebug, 'Build from:'#9 + Path);
+    // Without --recursive, packages are compiled once instead of for every project
     if RunCommand('lazbuild',
-      ['--build-all', '--recursive', '--no-write-project', Path], Result, [poStderrToOutPut]) then
+      ['--build-all', '--no-write-project', Path], Result, [poStderrToOutPut]) then
     begin
       Result := SelectString(Result, 'Linking').Split(' ')[2].Replace(LineEnding, EmptyStr);
       OutLog(etInfo, #9'to:'#9 + Result);
       Text := ReadFileToString(Path.Replace('.lpi', '.lpr'));
       if Text.Contains('program') and Text.Contains('consoletestrunner') then
         RunTest(Result)
+      else if Text.Contains('program') and Path.Contains(
+        DirectorySeparator + 'regression' + DirectorySeparator) then
+        RunRegressionTest(Result)
       else if Text.Contains('library') and Text.Contains('exports') then
         AddDDL(Result)
     end
     else
     begin
       ExitCode += 1;
-      OutLog(etError, SelectString(Result, '(Fatal|Error|/ld(\.[a-z]+)?):'));
+      // Also show the linker output (ld may be prefixed, e.g. x86_64-linux-gnu-ld.bfd)
+      OutLog(etError, SelectString(Result,
+        '(Fatal|Error:|(^|[/-])ld(\.[a-z]+)?:|undefined reference|cannot find|collect2)'));
     end;
   end;
 
+  // curl is available on Linux, macOS and Windows 10+, and does not depend on
+  // finding OpenSSL libraries compatible with fphttpclient (missing on Windows)
   function DownloadFile(const Uri: string): string;
   var
-    OutFile: TStream;
+    CommandOutput: string;
   begin
-    InitSSLInterface;
     Result := GetTempFileName;
-    OutFile := TFileStream.Create(Result, fmCreate or fmOpenWrite);
-    with TFPHttpClient.Create(nil) do
-    begin
-      try
-        AddHeader('User-Agent', 'Mozilla/5.0 (compatible; fpweb)');
-        AllowRedirect := True;
-        Get(Uri, OutFile);
-        OutLog(etDebug, 'Download from %s to %s'.Format([Uri, Result]));
-      finally
-        Free;
-        OutFile.Free;
-      end;
-    end;
+    if RunCommand('curl', ['--fail', '--silent', '--show-error', '--location',
+      '--output', Result, Uri], CommandOutput, [poStderrToOutPut]) then
+      OutLog(etDebug, 'Download from %s to %s'.Format([Uri, Result]))
+    else
+      raise Exception.Create('Download from %s failed: %s'.Format([Uri, CommandOutput]));
   end;
 
   procedure UnZip(const ZipFile, ZipPath: string);
@@ -196,7 +251,8 @@ uses
       List := FindAllFiles(Target, '*.lpi');
       List.Sort;
       for Result in List do
-        if not Result.Contains('backup') and not Result.Contains('/use/') then
+        if not Result.Contains('backup') and
+          not Result.Contains(DirectorySeparator + 'use' + DirectorySeparator) then
           BuildProject(Result);
     finally
       List.Free;
@@ -208,7 +264,8 @@ uses
 
 begin
   try
-    BuildAll('.', ['UEControls']);
+    // OPM package names are case sensitive
+    BuildAll('.', ['uEControls']);
 	OutLog(etDebug,     '------------');
     case ExitCode of
       0: OutLog(etInfo, 'No Errors 😊');
@@ -218,6 +275,10 @@ begin
 	OutLog(etDebug,     '------------');
   except
     on E: Exception do
-      Writeln(E.ClassName, #9, E.Message);
+    begin
+      // Make the CI job fail instead of reporting success
+      ExitCode := 1;
+      OutLog(etError, E.ClassName + #9 + E.Message);
+    end;
   end;
 end.

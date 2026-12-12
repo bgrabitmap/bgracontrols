@@ -2,12 +2,16 @@
 unit BCComboBox;
 
 {$mode delphi}
+{$ifdef DARWIN}
+{$modeswitch objectivec1}
+{$endif}
 
 interface
 
 uses
   {$ifdef WINDOWS}Windows,{$endif} Classes, SysUtils, LResources, Forms, Controls, ExtCtrls, Graphics, Dialogs, BCButton,
-  StdCtrls, BCTypes, BCBaseCtrls, BGRABitmap, BGRABitmapTypes, LMessages, LCLType;
+  StdCtrls, BCTypes, BCBaseCtrls, BGRABitmap, BGRABitmapTypes, LMessages, LCLType, BCColors
+  {$ifdef DARWIN}, CocoaAll, CocoaUtils, cocoa_extra{$endif};
 
 type
 
@@ -27,12 +31,14 @@ type
     FDropDownOnSameForm: boolean;
     FFocusBorderColor: TColor;
     FFocusBorderOpacity: byte;
+    FFocusBorderAlphaColor: TBCLinkedColor;
     FItems: TStringList;
     FItemIndex: integer;
     FForm: TForm;
     FPanel: TPanel;
     FDropDownHideDate: TDateTime;
     FHoverItem: integer;
+    FKeyboardNavigation: boolean;
     FItemHeight: integer;
     FListBox: TListBox;
     FItemPadding: integer;
@@ -44,6 +50,11 @@ type
     FDrawingDropDown: boolean;
     FTimerCheckFormHide: TTimer;
     FQueryDropDownHide: boolean;
+    procedure GetFocusBorderAlphaColorValue(out AColor: TColor; out AAlpha: byte);
+    procedure SetFocusBorderAlphaColorValue(AColor: TColor; AAlpha: byte);
+    procedure SetFocusBorderAlphaColor(AValue: TBCLinkedColor);
+    procedure SetFocusBorderColor(AValue: TColor);
+    procedure SetFocusBorderOpacity(AValue: byte);
     procedure ButtonClick(Sender: TObject);
     procedure FormDeactivate(Sender: TObject);
     procedure PanelExit(Sender: TObject);
@@ -78,6 +89,7 @@ type
     procedure OnAfterRenderButton(Sender: TObject; const ABGRA: TBGRABitmap;
       AState: TBCButtonState; ARect: TRect);
     procedure OnTimerCheckFormHide(Sender: TObject);
+    procedure ApplicationUserInput(Sender: TObject; Msg: Cardinal);
     procedure SetArrowFlip(AValue: boolean);
     procedure SetArrowSize(AValue: integer);
     procedure SetArrowWidth(AValue: integer);
@@ -154,8 +166,11 @@ type
     property ArrowSize: integer read GetArrowSize write SetArrowSize;
     property ArrowWidth: integer read GetArrowWidth write SetArrowWidth;
     property ArrowFlip: boolean read GetArrowFlip write SetArrowFlip default false;
-    property FocusBorderColor: TColor read FFocusBorderColor write FFocusBorderColor default clBlack;
-    property FocusBorderOpacity: byte read FFocusBorderOpacity write FFocusBorderOpacity default 0;
+    { FocusBorderColor + FocusBorderOpacity as one value; the pair is
+      streamed, this property is not. }
+    property FocusBorderAlphaColor: TBCLinkedColor read FFocusBorderAlphaColor write SetFocusBorderAlphaColor stored False;
+    property FocusBorderColor: TColor read FFocusBorderColor write SetFocusBorderColor default clBlack;
+    property FocusBorderOpacity: byte read FFocusBorderOpacity write SetFocusBorderOpacity default 0;
     property DropDownBorderColor: TColor read FDropDownBorderColor write FDropDownBorderColor default clWindowText;
     property DropDownBorderSize: integer read FDropDownBorderSize write FDropDownBorderSize default 1;
     property DropDownColor: TColor read GetDropDownColor write SetDropDownColor default clWindow;
@@ -234,7 +249,6 @@ begin
         FPanel.Left := p.X;
         FPanel.Top := p.Y;
         FPanel.Color := FDropDownBorderColor;
-        AdaptDropDownContainerSize;
         if FPanel.Top + FPanel.Height > f.ClientHeight then
           FPanel.Top := FPanel.Top - FPanel.Height - Self.Height;
         if Assigned(FOnDropDown) then FOnDropDown(self);
@@ -253,22 +267,25 @@ begin
       FForm.Left := p.X;
       FForm.Top := p.Y;
       FForm.Color := FDropDownBorderColor;
-      AdaptDropDownContainerSize;
       monitor := Screen.MonitorFromPoint(p);
       if FForm.Top + FForm.Height > monitor.WorkareaRect.Bottom then
         FForm.Top := FForm.Top - FForm.Height - Self.Height;
       if Assigned(FOnDropDown) then FOnDropDown(self);
       FQueryDropDownHide := false;
       FTimerCheckFormHide.Enabled:= true;
+      FForm.Visible := True;
       {$IFDEF DARWIN}
-      f := GetParentForm(self, False);
-      if fsModal in f.FormState then FForm.ShowModal else
-      {$ENDIF}
+      // Showing the drop-down with ShowModal when the parent form is modal
+      // nests a modal loop. Instead show it as a normal window placed at the
+      // pop-up menu level, so that it stays above modal panels.
+      if FForm.HandleAllocated then
       begin
-        FForm.Visible := True;
-        if FListBox.CanSetFocus then
-          FListBox.SetFocus;
+        NSView(FForm.Handle).window.setLevel(NSPopUpMenuWindowLevel);
+        NSView(FForm.Handle).window.makeKeyAndOrderFront(NSApp);
       end;
+      {$ENDIF}
+      if FListBox.CanSetFocus then
+        FListBox.SetFocus;
     end;
   end;
 end;
@@ -398,6 +415,11 @@ end;
 procedure TBCComboBox.ListBoxKeyDown(Sender: TObject; var Key: Word;
   Shift: TShiftState);
 begin
+  if Key in [VK_UP, VK_DOWN, VK_HOME, VK_END, VK_PRIOR, VK_NEXT] then
+  begin
+    FKeyboardNavigation := true;
+    FListBox.Invalidate;
+  end;
   if (Key = VK_RETURN) or (Key = VK_ESCAPE) then
   begin
     ButtonClick(nil);
@@ -424,8 +446,9 @@ var
 begin
   TempItem := FListBox.ItemAtPos(Point(x, y), True);
 
-  if TempItem <> FHoverItem then
+  if (TempItem <> FHoverItem) or FKeyboardNavigation then
   begin
+    FKeyboardNavigation := false;
     FHoverItem := TempItem;
     if (FHoverItem<>-1) and ([ssLeft,ssRight]*Shift <> []) then
       FListBox.ItemIndex := FHoverItem;
@@ -437,10 +460,8 @@ procedure TBCComboBox.ListBoxSelectionChange(Sender: TObject; User: boolean);
 begin
   Button.Caption := GetItemText;
   if User and Assigned(FOnChange) then FOnChange(self);
-  {$IFDEF WINDOWS}
-  // ensure redrawing of all items
+  // The highlighted row can change independently of the native selection.
   (Sender as TListBox).Invalidate;
-  {$ENDIF}
 end;
 
 procedure TBCComboBox.ListBoxDrawItem(Control: TWinControl; Index: Integer;
@@ -448,6 +469,7 @@ procedure TBCComboBox.ListBoxDrawItem(Control: TWinControl; Index: Integer;
 var
   aCanvas: TCanvas;
   padding: integer;
+  highlighted: boolean;
   r: TRect;
 begin
   if Index = 0 then
@@ -460,11 +482,16 @@ begin
     end;
   end;
 
+  if FKeyboardNavigation then
+    highlighted := Index = ItemIndex
+  else
+    highlighted := Index = HoverItem;
+
   if Assigned(FOnDrawItem) then
   begin
     FDrawingDropDown := true;
     Exclude(State, odSelected);
-    if Index = HoverItem then Include(State, odSelected);
+    if highlighted then Include(State, odSelected);
     if Index = ItemIndex then Include(State, odChecked);
     try
       r := ARect;
@@ -499,7 +526,7 @@ begin
     aCanvas.FillRect(r);
   end;
   {$ENDIF}
-  if Index = HoverItem then
+  if highlighted then
   begin
     aCanvas.Brush.Color := DropDownHighlight;
     aCanvas.Font.Color := DropDownFontHighlight;
@@ -558,13 +585,42 @@ begin
   {$ENDIF}
   if not FQueryDropDownHide then exit;
 
-  if Assigned(FPanel) then DoClose;
+  if Assigned(FPanel) then
+  begin
+    // Cocoa may report an exit after the list has already regained focus.
+    if Assigned(FListBox) and FListBox.Focused then
+      FQueryDropDownHide := false
+    else
+      DoClose;
+  end;
 
   {$IFDEF WINDOWS}
   If Assigned(FForm) and FForm.Visible then DoClose;
   {$ELSE}
   If Assigned(FForm) and not FForm.Active then DoClose;
   {$ENDIF}
+end;
+
+procedure TBCComboBox.ApplicationUserInput(Sender: TObject; Msg: Cardinal);
+var
+  control: TControl;
+begin
+  case Msg of
+    LM_LBUTTONDOWN, LM_RBUTTONDOWN, LM_MBUTTONDOWN: ;
+    else exit;
+  end;
+  if not Assigned(FPanel) or not FPanel.Visible then exit;
+  if not (Sender is TControl) then exit;
+  control := TControl(Sender);
+  while Assigned(control) do
+  begin
+    // Keep list/scrollbar clicks and let the combo button toggle normally.
+    if (control = FPanel) or (control = Self) then exit;
+    control := control.Parent;
+  end;
+  CloseDropDown;
+  FQueryDropDownHide := false;
+  FTimerCheckFormHide.Enabled := false;
 end;
 
 procedure TBCComboBox.SetArrowFlip(AValue: boolean);
@@ -950,6 +1006,7 @@ procedure TBCComboBox.PrepareListBoxForDropDown;
 var
   h: Integer;
   scale: single;
+  measure: TBitmap;
 begin
   FListBox.Font.Name := Button.StateNormal.FontEx.Name;
   FListBox.Font.Style := Button.StateNormal.FontEx.Style;
@@ -963,8 +1020,13 @@ begin
     h := FItemHeight
   else
   begin
-    FListBox.Canvas.Font.Assign(FListBox.Font);
-    h:=FListBox.Canvas.GetTextHeight('Hg');
+    measure := TBitmap.Create;
+    try
+      measure.Canvas.Font.Assign(FListBox.Font);
+      h := measure.Canvas.GetTextHeight('Hg');
+    finally
+      measure.Free;
+    end;
   end;
   {$IF defined(LCLgtk2)}
   inc(h,2);
@@ -997,12 +1059,15 @@ begin
   FListBox.SetBounds(FDropDownBorderSize,FDropDownBorderSize,
     s.cx - 2*FDropDownBorderSize,
     s.cy - 2*FDropDownBorderSize);
+  AdaptDropDownContainerSize;
 end;
 
 procedure TBCComboBox.AdaptDropDownContainerSize;
-var w, h: integer;
+var
+  w, h: integer;
+  p: TPoint;
+  monitor: TMonitor;
 begin
-  if not Assigned(FListBox) then exit;
   w := FListBox.Width + 2*FDropDownBorderSize;
   h := FListBox.Height + 2*FDropDownBorderSize;
   if Assigned(FPanel) then
@@ -1010,11 +1075,20 @@ begin
     FPanel.ClientWidth := w;
     FPanel.ClientHeight := h;
   end;
-  if Assigned(FForm) {$IFDEF LCLgtk2}and not FForm.HandleAllocated{$ENDIF} then
+  if Assigned(FForm) {$IFDEF LCLgtk2}and (not FForm.HandleAllocated or FForm.Visible){$ENDIF} then
   begin
-    FForm.SetBounds(FForm.Left, FForm.Top,
-      w + FForm.Width - FForm.ClientWidth,
-      h + FForm.Height - FForm.ClientHeight);
+    w := w + FForm.Width - FForm.ClientWidth;
+    h := h + FForm.Height - FForm.ClientHeight;
+    p := Point(FForm.Left, FForm.Top);
+    if FForm.Visible then
+    begin
+      // Anchor to the combo instead of accumulating native popup offsets.
+      p := ControlToScreen(Point(FButton.Left, FButton.Top + FButton.Height));
+      monitor := Screen.MonitorFromPoint(p);
+      if p.Y + h > monitor.WorkareaRect.Bottom then
+        p.Y := p.Y - h - Self.Height;
+    end;
+    FForm.SetBounds(p.X, p.Y, w, h);
   end;
 end;
 
@@ -1044,6 +1118,7 @@ begin
   FButton.Scaled := FScaled;
   FFocusBorderColor := clBlack;
   FFocusBorderOpacity := 0;
+  FFocusBorderAlphaColor := TBCLinkedColor.Create(GetFocusBorderAlphaColorValue, SetFocusBorderAlphaColorValue);
   UpdateButtonCanvasScaleMode;
 
   FItems := TStringList.Create;
@@ -1064,6 +1139,10 @@ begin
   {$ENDIF}
   FTimerCheckFormHide.Interval:= 30;
   FTimerCheckFormHide.OnTimer:= OnTimerCheckFormHide;
+  {$IFDEF LCLCocoa}
+  // Native buttons can be clicked without taking focus from the list.
+  Application.AddOnUserInputHandler(ApplicationUserInput);
+  {$ENDIF}
 
   {$IFDEF WINDOWS}
   FItemPadding:= 0;
@@ -1078,8 +1157,43 @@ end;
 
 destructor TBCComboBox.Destroy;
 begin
+  {$IFDEF LCLCocoa}
+  Application.RemoveOnUserInputHandler(ApplicationUserInput);
+  {$ENDIF}
   FreeAndNil(FItems);
+  FreeAndNil(FFocusBorderAlphaColor);
   inherited Destroy;
+end;
+
+procedure TBCComboBox.GetFocusBorderAlphaColorValue(out AColor: TColor; out AAlpha: byte);
+begin
+  AColor := FFocusBorderColor;
+  AAlpha := FFocusBorderOpacity;
+end;
+
+procedure TBCComboBox.SetFocusBorderAlphaColorValue(AColor: TColor; AAlpha: byte);
+begin
+  if (FFocusBorderColor = AColor) and (FFocusBorderOpacity = AAlpha) then Exit;
+  FFocusBorderColor := AColor;
+  FFocusBorderOpacity := AAlpha;
+  { The focus border is part of the button's cached rendering. }
+  FButton.UpdateControl;
+  Invalidate;
+end;
+
+procedure TBCComboBox.SetFocusBorderColor(AValue: TColor);
+begin
+  SetFocusBorderAlphaColorValue(AValue, FFocusBorderOpacity);
+end;
+
+procedure TBCComboBox.SetFocusBorderOpacity(AValue: byte);
+begin
+  SetFocusBorderAlphaColorValue(FFocusBorderColor, AValue);
+end;
+
+procedure TBCComboBox.SetFocusBorderAlphaColor(AValue: TBCLinkedColor);
+begin
+  FFocusBorderAlphaColor.Assign(AValue);
 end;
 
 procedure TBCComboBox.Assign(Source: TPersistent);

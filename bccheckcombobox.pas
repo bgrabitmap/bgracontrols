@@ -1,13 +1,19 @@
+// SPDX-License-Identifier: LGPL-3.0-linking-exception
 unit BCCheckComboBox;
 
 {$mode delphi}
+
+{$ifdef DARWIN}
+{$modeswitch objectivec1}
+{$endif}
 
 interface
 
 uses
   {$ifdef WINDOWS}Windows,{$endif} Classes, SysUtils, LResources, Forms, Controls, ExtCtrls, Graphics, Dialogs, BCButton,
   StdCtrls, BCTypes, BCBaseCtrls, BGRABitmap, BGRABitmapTypes, LMessages, LCLType,
-  CheckLst, BGRATheme;
+  CheckLst, BGRATheme, BCColors
+  {$ifdef DARWIN}, CocoaAll, CocoaUtils, cocoa_extra{$endif};
 
 type
 
@@ -17,6 +23,7 @@ type
   private
     FButton: TBCButton;
     FCanvasScaleMode: TBCCanvasScaleMode;
+    FScaled: boolean;
     FDropDownBorderSize: integer;
     FDropDownCount: integer;
     FDropDownColor: TColor;
@@ -25,12 +32,15 @@ type
     FDropDownHighlight: TColor;
     FFocusBorderColor: TColor;
     FFocusBorderOpacity: byte;
-    FItems: TStringList;
-    FItemIndex: integer;
+    FFocusBorderAlphaColor: TBCLinkedColor;
     FForm: TForm;
-    FFormHideDate: TDateTime;
+    FDropDownHideDate: TDateTime;
     FHoverItem: integer;
+    FLastPointerPos: TPoint;
+    FMouseDownItem: integer;
+    FMouseCheckChanged: boolean;
     FItemHeight: integer;
+    FItemPadding: integer;
     FListBox: TCheckListBox;
     FDropDownBorderColor: TColor;
     FOnDrawItem: TDrawItemEvent;
@@ -39,15 +49,22 @@ type
     FOnDropDown: TNotifyEvent;
     FDrawingDropDown: boolean;
     FTimerCheckFormHide: TTimer;
-    FQueryFormHide: boolean;
+    FQueryDropDownHide: boolean;
+    procedure GetFocusBorderAlphaColorValue(out AColor: TColor; out AAlpha: byte);
+    procedure SetFocusBorderAlphaColorValue(AColor: TColor; AAlpha: byte);
+    procedure SetFocusBorderAlphaColor(AValue: TBCLinkedColor);
+    procedure SetFocusBorderColor(AValue: TColor);
+    procedure SetFocusBorderOpacity(AValue: byte);
     procedure ButtonClick(Sender: TObject);
     procedure DrawCheckBox(aCaption: string; State: TBGRAThemeButtonState;
       aFocused: boolean; Checked: boolean; ARect: TRect;
       ASurface: TBGRAThemeSurface);
     procedure FormDeactivate(Sender: TObject);
     procedure FormHide(Sender: TObject);
+    procedure PaintDropDownBorder(Sender: TObject);
     function GetArrowFlip: boolean;
     function GetCaption: String;
+    function GetChecked(AIndex: Integer): Boolean;
     function GetComboCanvas: TCanvas;
     function GetArrowSize: integer;
     function GetArrowWidth: integer;
@@ -63,14 +80,18 @@ type
     function GetStateHover: TBCButtonState;
     function GetStateNormal: TBCButtonState;
     function GetStaticButton: boolean;
-    procedure ListBoxKeyDown(Sender: TObject; var Key: Word; {%H-}Shift: TShiftState
-      );
-    procedure ListBoxMouseUp({%H-}Sender: TObject; {%H-}Button: TMouseButton;
-                          {%H-}Shift: TShiftState; {%H-}X, {%H-}Y: Integer);
+    procedure ListBoxClick(Sender: TObject);
+    procedure ListBoxExit(Sender: TObject);
+    procedure ListBoxSelectionChange(Sender: TObject; User: boolean);
+    procedure SetActiveItem(AIndex: Integer);
+    procedure ListBoxKeyDown(Sender: TObject; var Key: Word; {%H-}Shift: TShiftState);
+    procedure ListBoxMouseDown(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Integer);
+    procedure ListBoxMouseUp(Sender: TObject; Button: TMouseButton;
+      Shift: TShiftState; X, Y: Integer);
     procedure ListBoxMouseLeave(Sender: TObject);
     procedure ListBoxMouseMove(Sender: TObject; {%H-}Shift: TShiftState; X,
       Y: Integer);
-    procedure ListBoxSelectionChange(Sender: TObject; {%H-}User: boolean);
     procedure ListBoxDrawItem(Control: TWinControl; Index: Integer;
       ARect: TRect; State: TOwnerDrawState);
     procedure OnAfterRenderButton(Sender: TObject; const ABGRA: TBGRABitmap;
@@ -81,6 +102,7 @@ type
     procedure SetArrowWidth(AValue: integer);
     procedure SetCanvasScaleMode(AValue: TBCCanvasScaleMode);
     procedure SetCaption(AValue: String);
+    procedure SetChecked(AIndex: Integer; AValue: Boolean);
     procedure SetDropDownColor(AValue: TColor);
     procedure SetGlobalOpacity(AValue: byte);
     procedure SetItemIndex(AValue: integer);
@@ -88,11 +110,15 @@ type
     procedure SetMemoryUsage(AValue: TBCButtonMemoryUsage);
     procedure SetOnDrawSelectedItem(AValue: TOnAfterRenderBCButton);
     procedure SetRounding(AValue: TBCRounding);
+    procedure SetScaled(AValue: boolean);
     procedure SetStateClicked(AValue: TBCButtonState);
     procedure SetStateHover(AValue: TBCButtonState);
     procedure SetStateNormal(AValue: TBCButtonState);
     procedure SetStaticButton(AValue: boolean);
+    procedure EnsureListBox;
+    procedure UpdateDropDownHeight;
   protected
+    procedure TrackListPointer(const ScreenPos: TPoint);
     function GetStyleExtension: String; override;
     procedure WMSetFocus(var {%H-}Message: {$IFDEF FPC}TLMSetFocus{$ELSE}TWMSetFocus{$ENDIF}); message {$IFDEF FPC}LM_SETFOCUS{$ELSE}WM_SETFOCUS{$ENDIF};
     procedure WMKillFocus(var Message: {$IFDEF FPC}TLMKillFocus{$ELSE}TWMKillFocus{$ENDIF}); message {$IFDEF FPC}LM_KILLFOCUS{$ELSE}WM_KILLFOCUS{$ENDIF};
@@ -101,6 +127,9 @@ type
     procedure UTF8KeyPress(var UTF8Key: TUTF8Char); override;
     procedure CreateForm;
     procedure FreeForm;
+    procedure CreateDropDown;
+    procedure FreeDropDown;
+    function CloseDropDown: boolean;
     function GetListBox: TCheckListBox;
     procedure UpdateButtonCanvasScaleMode;
   public
@@ -109,14 +138,18 @@ type
     { Assign the properties from Source to this instance }
     procedure Assign(Source: TPersistent); override;
     procedure Clear;
+    procedure CheckAll;
+    procedure UnCheckAll;
     property HoverItem: integer read FHoverItem;
     property Button: TBCButton read FButton write FButton;
     property ListBox: TCheckListBox read GetListBox;
     property Text: string read GetItemText;
+    property Checked[AIndex: Integer]: Boolean read GetChecked write SetChecked;
   published
     property Anchors;
     property Canvas: TCanvas read GetComboCanvas;
     property CanvasScaleMode: TBCCanvasScaleMode read FCanvasScaleMode write SetCanvasScaleMode default csmAuto;
+    property Scaled: boolean read FScaled write SetScaled default false;
     property Caption: String read GetCaption write SetCaption;
     property Items: TStrings read GetItems write SetItems;
     property ItemIndex: integer read GetItemIndex write SetItemIndex;
@@ -124,8 +157,11 @@ type
     property ArrowSize: integer read GetArrowSize write SetArrowSize;
     property ArrowWidth: integer read GetArrowWidth write SetArrowWidth;
     property ArrowFlip: boolean read GetArrowFlip write SetArrowFlip default false;
-    property FocusBorderColor: TColor read FFocusBorderColor write FFocusBorderColor default clBlack;
-    property FocusBorderOpacity: byte read FFocusBorderOpacity write FFocusBorderOpacity default 255;
+    { FocusBorderColor + FocusBorderOpacity as one value; the pair is
+      streamed, this property is not. }
+    property FocusBorderAlphaColor: TBCLinkedColor read FFocusBorderAlphaColor write SetFocusBorderAlphaColor stored False;
+    property FocusBorderColor: TColor read FFocusBorderColor write SetFocusBorderColor default clBlack;
+    property FocusBorderOpacity: byte read FFocusBorderOpacity write SetFocusBorderOpacity default 255;
     property DropDownBorderColor: TColor read FDropDownBorderColor write FDropDownBorderColor default clWindowText;
     property DropDownBorderSize: integer read FDropDownBorderSize write FDropDownBorderSize default 1;
     property DropDownColor: TColor read GetDropDownColor write SetDropDownColor default clWindow;
@@ -152,7 +188,52 @@ procedure Register;
 
 implementation
 
-uses math, PropEdits, BGRAText;
+uses math, PropEdits, BGRAText, BCTools
+  {$ifdef LCLgtk2}, Gtk2, Gtk2Proc, Gtk2Def{$endif}
+  {$ifdef LCLgtk3}, LazGtk3, LazGdk3, Gtk3Widgets, Gtk3WSCheckLst, WSLCLClasses{$endif}
+  {$ifdef LCLqt5}, Qt5, QtWidgets{$endif};
+
+{$ifdef LCLgtk2}
+type
+  { Keep the native checklist model and keyboard handling, but let BGRA draw
+    the whole row. Reapply after every native handle recreation. }
+  TBCGtk2CheckListBox = class(TCheckListBox)
+  protected
+    procedure CreateWnd; override;
+  end;
+
+procedure TBCGtk2CheckListBox.CreateWnd;
+var
+  Info: PWidgetInfo;
+  Tree: PGtkTreeView;
+  Column: PGtkTreeViewColumn;
+begin
+  inherited CreateWnd;
+  Info := GetWidgetInfo(Pointer(Handle));
+  if (Info = nil) or (Info^.CoreWidget = nil) then Exit;
+  if not GTK_IS_TREE_VIEW(Info^.CoreWidget) then Exit;
+  // The outer popup already supplies the single-color border.
+  gtk_scrolled_window_set_shadow_type(PGtkScrolledWindow(Handle), GTK_SHADOW_NONE);
+  Tree := PGtkTreeView(Info^.CoreWidget);
+  Column := gtk_tree_view_get_column(Tree, 0);
+  if Column <> nil then gtk_tree_view_column_set_visible(Column, False);
+end;
+{$endif}
+
+{$ifdef LCLqt5}
+type
+  TBCQt5CheckListBox = class(TCheckListBox)
+  protected
+    procedure CreateWnd; override;
+  end;
+
+procedure TBCQt5CheckListBox.CreateWnd;
+begin
+  inherited CreateWnd;
+  // The popup supplies its own border; Qt's extra frame reduces the viewport.
+  TQtListWidget(Handle).setFrameShape(QFrameNoFrame);
+end;
+{$endif}
 
 procedure Register;
 begin
@@ -161,63 +242,259 @@ end;
 
 { TBCCheckComboBox }
 
+{$ifdef LCLgtk3}
+function BCGtk3ClientToScreen(Control: TControl; const P: TPoint): TPoint; forward;
+type
+  TBCGtk3CheckListBox = class(TCheckListBox)
+  protected
+    procedure CNKeyDown(var Message: TLMKeyDown); message CN_KEYDOWN;
+    class procedure WSRegisterClass; override;
+    procedure CreateWnd; override;
+  end;
+
+  TBCGtk3DropDownForm = class(TForm)
+  public
+    KeyList: TBCGtk3CheckListBox;
+    AnchorControl: TControl;
+    destructor Destroy; override;
+  protected
+    procedure DoShow; override;
+    procedure PositionAtAnchor(Data: PtrInt);
+    procedure CNKeyDown(var Message: TLMKeyDown); message CN_KEYDOWN;
+  end;
+
+  { Lazarus GTK3 leaves these two listbox methods unimplemented. Register
+    implementations only for our subclass; keep the installed LCL untouched. }
+  TBCGtk3WSCheckListBox = class(TGtk3WSCustomCheckListBox)
+  published
+    class function GetIndexAtXY(const ACustomListBox: TCustomListBox; X, Y: integer): integer; override;
+    class function GetItemRect(const ACustomListBox: TCustomListBox; Index: integer; var ARect: TRect): boolean; override;
+  end;
+
+class function TBCGtk3WSCheckListBox.GetIndexAtXY(const ACustomListBox: TCustomListBox; X, Y: integer): integer;
+var Tree: PGtkTreeView; Path: PGtkTreePath; BX, BY: Integer;
+begin
+  Result := -1;
+  if not ACustomListBox.HandleAllocated then Exit;
+  Tree := PGtkTreeView(TGtk3Widget(ACustomListBox.Handle).GetContainerWidget);
+  Tree^.convert_widget_to_bin_window_coords(X,Y,@BX,@BY);
+  Path := nil;
+  if Tree^.get_path_at_pos(BX,BY,@Path,nil,nil,nil) then
+  begin
+    if Path^.get_depth > 0 then Result := Path^.get_indices^;
+    Path^.free;
+  end;
+end;
+
+class function TBCGtk3WSCheckListBox.GetItemRect(const ACustomListBox: TCustomListBox; Index: integer; var ARect: TRect): boolean;
+var Tree: PGtkTreeView; Path: PGtkTreePath; Area: TGdkRectangle; X,Y: Integer;
+begin
+  Result := False; ARect := Rect(0,0,0,0);
+  if not ACustomListBox.HandleAllocated or (Index<0) or (Index>=ACustomListBox.Items.Count) then Exit;
+  Tree := PGtkTreeView(TGtk3Widget(ACustomListBox.Handle).GetContainerWidget);
+  Path := gtk_tree_path_new_from_indices(Index,[-1]);
+  if Path = nil then Exit;
+  try
+    Tree^.get_background_area(Path,nil,@Area);
+    Tree^.convert_bin_window_to_widget_coords(Area.x,Area.y,@X,@Y);
+    ARect := Rect(X,Y,X+Area.width,Y+Area.height);
+    Result := (Area.width>0) and (Area.height>0);
+  finally Path^.free; end;
+end;
+
+procedure TBCGtk3DropDownForm.DoShow;
+begin
+  inherited DoShow;
+  // Wait until GTK has mapped and laid out the native popup before anchoring it.
+  Application.QueueAsyncCall(PositionAtAnchor,0);
+end;
+
+destructor TBCGtk3DropDownForm.Destroy;
+begin
+  Application.RemoveAsyncCalls(Self);
+  inherited Destroy;
+end;
+
+procedure TBCGtk3DropDownForm.PositionAtAnchor(Data: PtrInt);
+var P: TPoint; Native: PGtkWindow;
+begin
+  if not Visible or not HandleAllocated or not Assigned(AnchorControl) then Exit;
+  P := BCGtk3ClientToScreen(AnchorControl,Point(0,AnchorControl.Height));
+  SetBounds(P.X,P.Y,Width,Height);
+  Native := PGtkWindow(TGtk3Widget(Handle).Widget);
+  Native^.set_position(GTK_WIN_POS_NONE);
+  Native^.set_gravity(GDK_GRAVITY_STATIC);
+  Native^.move(P.X,P.Y);
+end;
+
+procedure TBCGtk3DropDownForm.CNKeyDown(var Message: TLMKeyDown);
+begin
+  // GTK3 also consumes arrows on the toplevel before propagating to its focused
+  // list. Forward our popup's navigation to that list at the same entry point.
+  if Assigned(KeyList) and KeyList.Visible and
+    (Message.CharCode in [VK_UP,VK_DOWN,VK_HOME,VK_END,VK_PRIOR,VK_NEXT,VK_RETURN,VK_ESCAPE]) then
+  begin
+    KeyList.Perform(CN_KEYDOWN,Message.CharCode,Message.KeyData);
+    Message.CharCode := 0;
+    Message.Result := 1;
+  end
+  else inherited CNKeyDown(Message);
+end;
+
+procedure TBCGtk3CheckListBox.CNKeyDown(var Message: TLMKeyDown);
+var Key: Word;
+begin
+  // GTK3 consumes arrow keys after CN_KEYDOWN and skips LM_KEYDOWN for lists.
+  // Route only our navigation keys through the existing LCL KeyDown handler.
+  // Leave Space to the native checklist so it is never toggled twice.
+  if Message.CharCode in [VK_UP,VK_DOWN,VK_HOME,VK_END,VK_PRIOR,VK_NEXT,VK_RETURN,VK_ESCAPE] then
+  begin
+    Key := Message.CharCode;
+    KeyDown(Key,KeyDataToShiftState(Message.KeyData));
+    Message.CharCode := Key;
+    Message.Result := 1;
+  end
+  else inherited CNKeyDown(Message);
+end;
+
+class procedure TBCGtk3CheckListBox.WSRegisterClass;
+begin
+  inherited WSRegisterClass;
+  RegisterWSComponent(TBCGtk3CheckListBox, TBCGtk3WSCheckListBox);
+end;
+
+procedure TBCGtk3CheckListBox.CreateWnd;
+var
+  Native: TGtk3Widget;
+  Column: PGtkTreeViewColumn;
+begin
+  inherited CreateWnd;
+  Native := TGtk3Widget(Handle);
+  if (Native = nil) or (Native.GetContainerWidget = nil) then Exit;
+  PGtkScrolledWindow(Native.Widget)^.set_shadow_type(GTK_SHADOW_NONE);
+  Column := PGtkTreeView(Native.GetContainerWidget)^.get_column(0);
+  if Column <> nil then Column^.set_visible(False);
+end;
+{$endif}
+
+{$ifdef LCLgtk3}
+function BCGtk3ClientToScreen(Control: TControl; const P: TPoint): TPoint;
+var Widget, TopLevel: PGtkWidget; X,Y,RootX,RootY: Integer; Local: TPoint;
+begin
+  Result := Control.ClientToScreen(P);
+  Local := P;
+  while not (Control is TWinControl) do
+  begin
+    Inc(Local.X,Control.Left); Inc(Local.Y,Control.Top);
+    Control := Control.Parent;
+    if Control = nil then Exit;
+  end;
+  if not TWinControl(Control).HandleAllocated then Exit;
+  Widget := TGtk3Widget(TWinControl(Control).Handle).GetContainerWidget;
+  if Widget = nil then Exit;
+  TopLevel := Widget^.get_toplevel;
+  if (TopLevel = nil) or (TopLevel^.window = nil) then Exit;
+  if not Widget^.translate_coordinates(TopLevel,Local.X,Local.Y,@X,@Y) then Exit;
+  TopLevel^.window^.get_origin(@RootX,@RootY);
+  Result := Point(RootX+X,RootY+Y);
+end;
+{$endif}
+
 procedure TBCCheckComboBox.ButtonClick(Sender: TObject);
 const MinDelayReopen = 500/(1000*60*60*24);
 var
   p: TPoint;
-  h: Integer;
-  s: TSize;
+  w, h: Integer;
+
+  measure: TBitmap;
+  scale: single;
+
 begin
-  {$IFDEF DARWIN}
-  if Assigned(FForm) and not FForm.Visible then FreeForm;
-  {$ENDIF}
+  {$ifdef LINUX}
+  // Like TBCComboBox, recreate a hidden popup so GTK does not reuse a stale position.
+  // FreeDropDown keeps the checklist and its item/check data.
+  if Assigned(FForm) and not FForm.Visible then FreeDropDown;
+  {$endif}
+  CreateDropDown;
 
-  CreateForm;
-
-  if FForm.Visible then
-    FForm.Visible := false
-  else
-  if Now > FFormHideDate+MinDelayReopen then
+  if not CloseDropDown and (Now > FDropDownHideDate+MinDelayReopen) then
   begin
-    p := ControlToScreen(Point(FButton.Left, FButton.Top + FButton.Height));
-    FForm.Left := p.X;
-    FForm.Top := p.Y;
-    FForm.Color := FDropDownBorderColor;
+    // Prepare the list box
     FListBox.Font.Name := Button.StateNormal.FontEx.Name;
     FListBox.Font.Style := Button.StateNormal.FontEx.Style;
-    FListBox.Font.Height := FontEmHeightSign*Button.StateNormal.FontEx.Height;
-    self.Canvas.Font.Assign(FListBox.Font);
-    if Assigned(FOnDrawItem) and (FItemHeight <> 0) then
-      h := FItemHeight else h := self.Canvas.GetTextHeight('Hg');
-    {$IFDEF WINDOWS}inc(h,6);{$ENDIF}
+    if Scaled then
+      scale := Screen.PixelsPerInch / GetDesignTimePPI(Self)
+    else
+      scale := 1;
+    FListBox.Font.Height := Round(FontEmHeightSign*Button.StateNormal.FontEx.Height*scale);
+    measure := TBitmap.Create;
+    try
+      measure.Canvas.Font.Assign(FListBox.Font);
+      h := measure.Canvas.GetTextHeight('Hg');
+    finally
+      measure.Free;
+    end;
+    {$ifdef LCLgtk2}
+    Inc(h, 2); // GTK adds its own cell padding, as in TBCComboBox.
+    {$else}
+    Inc(h, 6);
+    {$endif}
     FListBox.ItemHeight := h;
-    {$IFDEF LINUX}inc(h,6);{$ENDIF}
-    {$IFDEF DARWIN}inc(h,2);{$ENDIF}
-    s := TSize.Create(FButton.Width, h*min(Items.Count, FDropDownCount) + 2*FDropDownBorderSize);
-    FForm.ClientWidth := s.cx;
-    FForm.ClientHeight := s.cy;
-    FListBox.SetBounds(FDropDownBorderSize,FDropDownBorderSize,
-      s.cx - 2*FDropDownBorderSize,
-      s.cy - 2*FDropDownBorderSize);
-    if FForm.Top + FForm.Height > Screen.WorkAreaTop + Screen.WorkAreaHeight then
-      FForm.Top := FForm.Top - FForm.Height - Self.Height;
+
+    // List box size
+    w := FButton.Width - 2*FDropDownBorderSize;
+    h := (FListBox.ItemHeight + FItemPadding) * min(Items.Count, FDropDownCount);
+    {$IFDEF DARWIN}
+    inc(h, 20);
+    {$ENDIF}
+    FListBox.SetBounds(FDropDownBorderSize, FDropDownBorderSize, w, h);
+
+    // Drop-down form size
+    w := FListBox.Width + 2*FDropDownBorderSize;
+    h := FListBox.Height + 2*FDropDownBorderSize;
+    // Set size and anchor together instead of carrying over the native popup position.
+    p := ControlToScreen(Point(FButton.Left, FButton.Top + FButton.Height));
+    FForm.SetBounds(p.X, p.Y,
+      w + FForm.Width - FForm.ClientWidth,
+      h + FForm.Height - FForm.ClientHeight);
+    FForm.Color := FDropDownBorderColor;
+
     if Assigned(FOnDropDown) then FOnDropDown(self);
+    FQueryDropDownHide := false;
+    FLastPointerPos := Mouse.CursorPos;
+    if (FListBox.ItemIndex < 0) and (Items.Count > 0) then
+      SetActiveItem(0)
+    else SetActiveItem(FListBox.ItemIndex);
+    FTimerCheckFormHide.Enabled := true;
     FForm.Visible := True;
+    {$IFDEF DARWIN}
+    // Keep the drop-down above modal forms
+    if FForm.HandleAllocated then
+    begin
+      NSView(FForm.Handle).window.setLevel(NSPopUpMenuWindowLevel);
+      NSView(FForm.Handle).window.makeKeyAndOrderFront(NSApp);
+    end;
+    {$ENDIF}
     if FListBox.CanSetFocus then
       FListBox.SetFocus;
-    FTimerCheckFormHide.Enabled:= true;
-    FQueryFormHide := false;
   end;
+end;
+
+procedure TBCCheckComboBox.PaintDropDownBorder(Sender: TObject);
+begin
+  if not Assigned(FForm) then Exit;
+  FForm.Canvas.Brush.Color := FDropDownBorderColor;
+  FForm.Canvas.FillRect(FForm.ClientRect);
 end;
 
 procedure TBCCheckComboBox.FormDeactivate(Sender: TObject);
 begin
-  FQueryFormHide := true;
+  FQueryDropDownHide := true;
 end;
 
 procedure TBCCheckComboBox.FormHide(Sender: TObject);
 begin
-  FFormHideDate := Now;
+  FDropDownHideDate := Now;
 end;
 
 function TBCCheckComboBox.GetArrowFlip: boolean;
@@ -228,6 +505,13 @@ end;
 function TBCCheckComboBox.GetCaption: String;
 begin
   Result := Button.Caption;
+end;
+
+function TBCCheckComboBox.GetChecked(AIndex: Integer): Boolean;
+begin
+  EnsureListBox;
+  Result := (AIndex >= 0) and (AIndex < FListBox.Items.Count);
+  if Result then Result := FListBox.Checked[AIndex];
 end;
 
 function TBCCheckComboBox.GetComboCanvas: TCanvas;
@@ -270,21 +554,14 @@ end;
 
 function TBCCheckComboBox.GetItemIndex: integer;
 begin
-  if Assigned(FListBox) then
-    result := FListBox.ItemIndex
-    else
-    begin
-      if FItemIndex >= Items.Count then
-        FItemIndex := -1;
-      result := FItemIndex;
-    end;
+  EnsureListBox;
+  Result := FListBox.ItemIndex;
 end;
 
 function TBCCheckComboBox.GetItems: TStrings;
 begin
-  if Assigned(FListBox) then
-    Result := FListBox.Items
-    else Result := FItems;
+  EnsureListBox;
+  Result := FListBox.Items;
 end;
 
 function TBCCheckComboBox.GetMemoryUsage: TBCButtonMemoryUsage;
@@ -322,48 +599,125 @@ begin
   result := Button.StaticButton;
 end;
 
-procedure TBCCheckComboBox.ListBoxKeyDown(Sender: TObject; var Key: Word;
-  Shift: TShiftState);
+procedure TBCCheckComboBox.ListBoxClick(Sender: TObject);
 begin
-  if (Key = VK_RETURN) or (Key = VK_ESCAPE) then
+  // Native checkbox clicks and Space arrive here after changing the state.
+  FMouseCheckChanged := true;
+  FListBox.Invalidate;
+  if Assigned(FOnChange) then FOnChange(Self);
+end;
+
+procedure TBCCheckComboBox.ListBoxExit(Sender: TObject);
+begin
+  CloseDropDown;
+end;
+
+procedure TBCCheckComboBox.SetActiveItem(AIndex: Integer);
+begin
+  if FListBox.ItemIndex <> AIndex then FListBox.ItemIndex := AIndex;
+  if FHoverItem <> FListBox.ItemIndex then
   begin
-    ButtonClick(nil);
-    Key := 0;
-  end;
-end;
-
-procedure TBCCheckComboBox.ListBoxMouseUp(Sender: TObject; Button: TMouseButton;
-                          Shift: TShiftState; X, Y: Integer);
-begin
-  FQueryFormHide := true;
-end;
-
-procedure TBCCheckComboBox.ListBoxMouseLeave(Sender: TObject);
-begin
-  FHoverItem := -1;
-  FListBox.Repaint;
-end;
-
-procedure TBCCheckComboBox.ListBoxMouseMove(Sender: TObject; Shift: TShiftState; X,
-  Y: Integer);
-var
-  TempItem: integer;
-begin
-  TempItem := FListBox.ItemAtPos(Point(x, y), True);
-
-  if TempItem <> FHoverItem then
-  begin
-    FHoverItem := TempItem;
-    if (FHoverItem<>-1) and ([ssLeft,ssRight]*Shift <> []) then
-      FListBox.ItemIndex := FHoverItem;
-    FListBox.Repaint;
+    FHoverItem := FListBox.ItemIndex;
+    FListBox.Invalidate;
   end;
 end;
 
 procedure TBCCheckComboBox.ListBoxSelectionChange(Sender: TObject; User: boolean);
 begin
-  Button.Caption := GetItemText;
-  if User and Assigned(FOnChange) then FOnChange(self);
+  SetActiveItem(FListBox.ItemIndex);
+end;
+
+procedure TBCCheckComboBox.ListBoxKeyDown(Sender: TObject; var Key: Word;
+  Shift: TShiftState);
+var
+  Index, Step: Integer;
+begin
+  // A stationary pointer must not take priority back after keyboard navigation.
+  FLastPointerPos := Mouse.CursorPos;
+  Index := FListBox.ItemIndex;
+  Step := Max(1, FListBox.ClientHeight div Max(1, FListBox.ItemHeight));
+  case Key of
+    VK_UP: Dec(Index);
+    VK_DOWN: Inc(Index);
+    VK_HOME: Index := 0;
+    VK_END: Index := FListBox.Items.Count-1;
+    VK_PRIOR: Dec(Index, Step);
+    VK_NEXT: Inc(Index, Step);
+    VK_RETURN, VK_ESCAPE:
+      begin
+        if Assigned(FForm) then FForm.Visible := false;
+        Key := 0;
+        Exit;
+      end;
+    else Exit; // Leave Space to TCheckListBox: one toggle and one OnChange.
+  end;
+  if FListBox.Items.Count > 0 then
+    SetActiveItem(Max(0, Min(Index, FListBox.Items.Count-1)));
+  Key := 0;
+end;
+
+procedure TBCCheckComboBox.ListBoxMouseDown(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  FMouseDownItem := -1;
+  FMouseCheckChanged := false;
+  if Button = mbLeft then
+  begin
+    FMouseDownItem := FListBox.ItemAtPos(Point(X, Y), true);
+    if FMouseDownItem >= 0 then SetActiveItem(FMouseDownItem);
+  end;
+end;
+
+procedure TBCCheckComboBox.ListBoxMouseUp(Sender: TObject;
+  Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  Index: Integer;
+begin
+  Index := FMouseDownItem;
+  FMouseDownItem := -1;
+  // Native checkbox hits already toggled. Also accept clicks on the row text,
+  // without toggling a native checkbox a second time.
+  if (Button <> mbLeft) or FMouseCheckChanged or (Index < 0)
+    or (Index >= FListBox.Items.Count) then Exit;
+  if (FListBox.ItemAtPos(Point(X, Y), true) <> Index)
+    or not FListBox.ItemEnabled[Index] or FListBox.Header[Index] then Exit;
+  FListBox.Checked[Index] := not FListBox.Checked[Index];
+  ListBoxClick(FListBox);
+end;
+
+procedure TBCCheckComboBox.ListBoxMouseLeave(Sender: TObject);
+begin
+  // Keep the active row visible: Space still acts on it outside the list.
+end;
+
+procedure TBCCheckComboBox.TrackListPointer(const ScreenPos: TPoint);
+var
+  P: TPoint;
+  Index: Integer;
+begin
+  if (ScreenPos.X = FLastPointerPos.X) and
+    (ScreenPos.Y = FLastPointerPos.Y) then Exit;
+  FLastPointerPos := ScreenPos;
+  {$ifdef LCLgtk3}
+  P := BCGtk3ClientToScreen(FListBox,Point(0,0));
+  P := Point(ScreenPos.X-P.X,ScreenPos.Y-P.Y);
+  {$else}
+  P := FListBox.ScreenToClient(ScreenPos);
+  {$endif}
+  if (P.X < 0) or (P.Y < 0) or (P.X >= FListBox.ClientWidth)
+    or (P.Y >= FListBox.ClientHeight) then Exit;
+  Index := FListBox.ItemAtPos(P, true);
+  if Index >= 0 then SetActiveItem(Index);
+end;
+
+procedure TBCCheckComboBox.ListBoxMouseMove(Sender: TObject; Shift: TShiftState; X,
+  Y: Integer);
+begin
+  {$ifdef LCLgtk3}
+  TrackListPointer(BCGtk3ClientToScreen(FListBox,Point(X,Y)));
+  {$else}
+  TrackListPointer(FListBox.ClientToScreen(Point(X, Y)));
+  {$endif}
 end;
 
 procedure TBCCheckComboBox.ListBoxDrawItem(Control: TWinControl; Index: Integer;
@@ -372,14 +726,28 @@ var
   surface: TBGRAThemeSurface;
   parentForm: TCustomForm;
   lclDPI: Integer;
+  isChecked: Boolean;
+  itemState: TBGRAThemeButtonState;
 begin
+  if (Index < 0) or (Index >= FListBox.Items.Count) then Exit;
+  {$ifdef LCLgtk2}
+  if Index = 0 then
+    FItemPadding := Max(0, ARect.Height - FListBox.ItemHeight);
+  {$endif}
+  isChecked := FListBox.Checked[Index];
+
+  if Index = FListBox.ItemIndex then
+    itemState := btbsHover
+  else
+    itemState := btbsNormal;
+
   parentForm := GetParentForm(Control, False);
   if Assigned(parentForm) then
     lclDPI := parentForm.PixelsPerInch
     else lclDPI := Screen.PixelsPerInch;
   surface := TBGRAThemeSurface.Create(ARect, TCheckListBox(Control).Canvas, Control.GetCanvasScaleFactor, lclDPI);
   try
-    DrawCheckBox(TCheckListBox(Control).Items[Index], btbsNormal, False, TCheckListBox(Control).Checked[Index], ARect, surface);
+    DrawCheckBox(FListBox.Items[Index], itemState, False, isChecked, ARect, surface);
   finally
     surface.Free;
   end;
@@ -390,27 +758,47 @@ procedure TBCCheckComboBox.DrawCheckBox(aCaption: string; State: TBGRAThemeButto
   );
 var
   Style: TTextStyle;
+  bgColor: TBGRAPixel;
   aColor: TBGRAPixel;
   aleft, atop, aright, abottom: integer;
   penWidth: single;
+  textLeft: integer;
+  textColor: TColor;
 begin
   with ASurface do
   begin
-    DestCanvas.Font.Color := clBlack;
+    // Determine colors based on state
     case State of
-      btbsHover: aColor := BGRA(0, 120, 215);
-      btbsActive: aColor := BGRA(0, 84, 153);
+      btbsHover:
+      begin
+        bgColor := ColorToBGRA(FDropDownHighlight);
+        textColor := FDropDownFontHighlight;
+      end;
+      btbsActive:
+      begin
+        bgColor := ColorToBGRA(FDropDownHighlight);
+        textColor := FDropDownFontHighlight;
+      end;
       btbsDisabled:
       begin
-        DestCanvas.Font.Color := clGray;
-        aColor := BGRA(204, 204, 204);
+        bgColor := ColorToBGRA(FDropDownColor);
+        textColor := clGray;
       end;
       else {btbsNormal}
-        aColor := BGRABlack;
+      begin
+        bgColor := ColorToBGRA(FDropDownColor);
+        textColor := FDropDownFontColor;
+      end;
     end;
 
-    Bitmap.Fill(BGRAWhite);
+    // Follow the text color so checks remain visible on dark/highlight surfaces.
+    aColor := ColorToBGRA(ColorToRGB(textColor));
+    DestCanvas.Font.Color := textColor;
+
+    // Fill background with appropriate color
+    Bitmap.Fill(bgColor);
     BitmapRect := ARect;
+    textLeft := ARect.Left + ARect.Height;
     penWidth := ASurface.ScaleForBitmap(10) / 10;
     aleft := round(penWidth);
     aright := Bitmap.Height-round(penWidth);
@@ -438,7 +826,7 @@ begin
       Style.Layout := tlCenter;
       Style.Wordbreak := True;
       DestCanvas.TextRect(ARect,
-        ARect.Height, 0, aCaption, Style);
+        textLeft, ARect.Top, aCaption, Style);
     end;
   end;
 end;
@@ -469,14 +857,45 @@ procedure TBCCheckComboBox.OnTimerCheckFormHide(Sender: TObject);
   {$endif}
 
 begin
+  {$ifdef LCLgtk2}
+  // The first draw reports GTK's actual cell padding; resize outside painting.
+  UpdateDropDownHeight;
+  {$endif}
+  {$ifdef DARWIN}
+  // Cocoa 3.8 table views do not forward mouseMoved to the LCL. Reuse the
+  // popup timer for hover tracking rather than changing the installed LCL.
+  if Assigned(FForm) and FForm.Visible then
+    TrackListPointer(Mouse.CursorPos);
+  {$endif}
   if Assigned(FForm) and FForm.Visible and
     ({$IFDEF DARWIN}not FForm.Active or {$ENDIF}
      {$IFDEF WINDOWS}not IsDropDownOnTop or{$ENDIF}
-     FQueryFormHide) then
+     FQueryDropDownHide) then
   begin
     FForm.Visible := false;
-    FQueryFormHide := false;
+    FQueryDropDownHide := false;
     FTimerCheckFormHide.Enabled := false;
+  end;
+end;
+
+procedure TBCCheckComboBox.UpdateDropDownHeight;
+var H: Integer;
+begin
+  if not Assigned(FForm) or not FForm.Visible or not Assigned(FListBox) then Exit;
+  H := (FListBox.ItemHeight + FItemPadding) * Min(Items.Count, FDropDownCount);
+  if FListBox.Height = H then Exit;
+  FListBox.Height := H;
+  FForm.ClientHeight := H + 2*FDropDownBorderSize;
+end;
+
+procedure TBCCheckComboBox.SetScaled(AValue: boolean);
+begin
+  if FScaled = AValue then Exit;
+  FScaled := AValue;
+  if Assigned(FButton) then
+  begin
+    FButton.Scaled := AValue;
+    FButton.UpdateControl;
   end;
 end;
 
@@ -507,11 +926,21 @@ begin
   Button.Caption := AValue;
 end;
 
+procedure TBCCheckComboBox.SetChecked(AIndex: Integer; AValue: Boolean);
+begin
+  EnsureListBox;
+  if (AIndex >= 0) and (AIndex < FListBox.Items.Count) then
+  begin
+    FListBox.Checked[AIndex] := AValue;
+    FListBox.Invalidate;
+  end;
+end;
+
 procedure TBCCheckComboBox.SetDropDownColor(AValue: TColor);
 begin
   if Assigned(FListBox) then
-    FListBox.Color := AValue
-    else FDropDownColor:= AValue;
+    FListBox.Color := AValue;
+  FDropDownColor:= AValue;
 end;
 
 procedure TBCCheckComboBox.SetGlobalOpacity(AValue: byte);
@@ -521,23 +950,17 @@ end;
 
 procedure TBCCheckComboBox.SetItemIndex(AValue: integer);
 begin
-  if Assigned(FListBox) then
-    FListBox.ItemIndex := AValue
-    else
-    begin
-      if AValue <> FItemIndex then
-      begin
-        FItemIndex := AValue;
-        Button.Caption := GetItemText;
-      end;
-    end;
+  EnsureListBox;
+  if AValue <> FListBox.ItemIndex then
+  begin
+    SetActiveItem(AValue);
+    Button.Caption := GetItemText;
+  end;
 end;
 
 procedure TBCCheckComboBox.SetItems(AValue: TStrings);
 begin
-  if Assigned(FListBox) then
-    FListBox.Items.Assign(AValue)
-    else FItems.Assign(AValue);
+  if AValue <> Items then Items.Assign(AValue);
 end;
 
 procedure TBCCheckComboBox.SetMemoryUsage(AValue: TBCButtonMemoryUsage);
@@ -578,9 +1001,36 @@ begin
   Button.StaticButton:= AValue;
 end;
 
+procedure TBCCheckComboBox.EnsureListBox;
+begin
+  if Assigned(FListBox) then Exit;
+  {$if defined(LCLgtk2)}
+  FListBox := TBCGtk2CheckListBox.Create(Self);
+  {$elseif defined(LCLgtk3)}
+  FListBox := TBCGtk3CheckListBox.Create(Self);
+  {$elseif defined(LCLqt5)}
+  FListBox := TBCQt5CheckListBox.Create(Self);
+  {$else}
+  FListBox := TCheckListBox.Create(Self);
+  {$endif}
+  FListBox.BorderStyle := bsNone;
+  FListBox.OnClickCheck := ListBoxClick;
+  FListBox.OnMouseDown := ListBoxMouseDown;
+  FListBox.OnMouseUp := ListBoxMouseUp;
+  FListBox.OnMouseLeave := ListBoxMouseLeave;
+  FListBox.OnMouseMove := ListBoxMouseMove;
+  FListBox.OnExit := ListBoxExit;
+  FListBox.OnSelectionChange := ListBoxSelectionChange;
+  FListBox.Style := lbOwnerDrawFixed;
+  FListBox.OnDrawItem := ListBoxDrawItem;
+  FListBox.Options := [];
+  FListBox.OnKeyDown := ListBoxKeyDown;
+  FListBox.Color := FDropDownColor;
+end;
+
 function TBCCheckComboBox.GetStyleExtension: String;
 begin
-  result := 'bccombo';
+  result := 'bccheckcombo';
 end;
 
 procedure TBCCheckComboBox.WMSetFocus(var Message: TLMSetFocus);
@@ -597,23 +1047,17 @@ end;
 procedure TBCCheckComboBox.UpdateFocus(AFocused: boolean);
 var
   lForm: TCustomForm;
-  oldCaption: string;
 begin
   lForm := GetParentForm(Self);
-  if lForm = nil then
-    exit;
+  if lForm = nil then Exit;
 
-  {$IFDEF FPC}//#
+  {$IFDEF FPC}
   if AFocused then
     ActiveDefaultControlChanged(lForm.ActiveControl)
   else
     ActiveDefaultControlChanged(nil);
   {$ENDIF}
-
-  oldCaption := FButton.Caption;
-  FButton.Caption := FButton.Caption + '1';
-  FButton.Caption := oldCaption;
-
+  FButton.UpdateControl;
   Invalidate;
 end;
 
@@ -670,58 +1114,63 @@ end;
 
 procedure TBCCheckComboBox.CreateForm;
 begin
-  if FForm = nil then
-  begin
-    FForm := TForm.Create(Self);
-    FForm.Visible := False;
-    FForm.ShowInTaskBar:= stNever;
-    FForm.BorderStyle := bsNone;
-    FForm.OnDeactivate:= FormDeactivate;
-    FForm.OnHide:=FormHide;
-    FForm.FormStyle := fsStayOnTop;
-  end;
-
-  if FListBox = nil then
-  begin
-    FListBox := TCheckListBox.Create(self);
-    FListBox.Parent := FForm;
-    FListBox.BorderStyle := bsNone;
-    //FListBox.OnSelectionChange := ListBoxSelectionChange;
-    FListBox.OnMouseLeave:=ListBoxMouseLeave;
-    FListBox.OnMouseMove:=ListBoxMouseMove;
-    //FListBox.OnMouseUp:= ListBoxMouseUp;
-    FListBox.Style := lbOwnerDrawFixed;
-    FListBox.OnDrawItem:= ListBoxDrawItem;
-    FListBox.Options := []; // do not draw focus rect
-    FListBox.OnKeyDown:=ListBoxKeyDown;
-    if Assigned(FItems) then
-    begin
-      FListBox.Items.Assign(FItems);
-      FreeAndNil(FItems);
-    end;
-    FListBox.ItemIndex := FItemIndex;
-    FListBox.Color := FDropDownColor;
-  end;
+  CreateDropDown;
 end;
 
 procedure TBCCheckComboBox.FreeForm;
 begin
+  FreeDropDown;
+end;
+
+procedure TBCCheckComboBox.CreateDropDown;
+begin
+  EnsureListBox;
+  if FForm = nil then
+  begin
+    {$ifdef LCLgtk3}
+    FForm := TBCGtk3DropDownForm.CreateNew(Self);
+    TBCGtk3DropDownForm(FForm).KeyList := TBCGtk3CheckListBox(FListBox);
+    TBCGtk3DropDownForm(FForm).AnchorControl := FButton;
+    {$else}
+    FForm := TForm.Create(Self);
+    {$endif}
+    FForm.Visible := False;
+    FForm.ShowInTaskBar := stNever;
+    FForm.BorderStyle := bsNone;
+    FForm.OnDeactivate := FormDeactivate;
+    FForm.OnHide := FormHide;
+    {$ifdef LCLgtk3}FForm.OnPaint := PaintDropDownBorder;{$endif}
+    FForm.FormStyle := fsStayOnTop;
+  end;
+  if FListBox.Parent <> FForm then FListBox.Parent := FForm;
+end;
+
+procedure TBCCheckComboBox.FreeDropDown;
+begin
   if Assigned(FListBox) then
   begin
-    if FListBox.LCLRefCount > 0 then exit;
-    if FItems = nil then
-      FItems := TStringList.Create;
-    FItems.Assign(FListBox.Items);
-    FItemIndex := FListBox.ItemIndex;
-    FDropDownColor:= FListBox.Color;
-    FreeAndNil(FListBox);
+    if FListBox.LCLRefCount > 0 then Exit;
+    // Keep the item/check data in the checklist cache when its window is freed.
+    FListBox.Parent := nil;
   end;
   FreeAndNil(FForm);
 end;
 
+function TBCCheckComboBox.CloseDropDown: boolean;
+begin
+  if Assigned(FForm) and FForm.Visible then
+  begin
+    FForm.Close;
+    FDropDownHideDate := Now;
+    result := true;
+  end else
+    result := false;
+  FQueryDropDownHide := true;
+end;
+
 function TBCCheckComboBox.GetListBox: TCheckListBox;
 begin
-  CreateForm;
+  CreateDropDown;
   result := FListBox;
 end;
 
@@ -742,11 +1191,16 @@ begin
   FButton.OnClick := ButtonClick;
   FButton.DropDownArrow := True;
   FButton.OnAfterRenderBCButton := OnAfterRenderButton;
+  FFocusBorderColor := clBlack;
+  FFocusBorderOpacity := 255;
+  FFocusBorderAlphaColor := TBCLinkedColor.Create(GetFocusBorderAlphaColorValue, SetFocusBorderAlphaColorValue);
   UpdateButtonCanvasScaleMode;
 
-  FItems := TStringList.Create;
   FHoverItem := -1;
-  FItemIndex := -1;
+  FMouseDownItem := -1;
+  {$ifdef LCLgtk2}
+  FItemPadding := 4; // Initial GTK cell margin, refined by the first row draw.
+  {$endif}
 
   DropDownBorderSize := 1;
   DropDownColor := clWindow;
@@ -757,24 +1211,81 @@ begin
   DropDownFontHighlight := clHighlightText;
 
   FTimerCheckFormHide := TTimer.Create(self);
+  {$IFDEF LCLgtk3}
+  FTimerCheckFormHide.Enabled := false;
+  {$ENDIF}
   FTimerCheckFormHide.Interval:= 30;
   FTimerCheckFormHide.OnTimer:= OnTimerCheckFormHide;
 end;
 
 destructor TBCCheckComboBox.Destroy;
 begin
-  FreeAndNil(FItems);
+  if Assigned(FTimerCheckFormHide) then FTimerCheckFormHide.Enabled := False;
+  if Assigned(FListBox) then
+  begin
+    FListBox.OnExit := nil;
+    FListBox.OnSelectionChange := nil;
+    FListBox.OnClickCheck := nil;
+    FListBox.OnMouseDown := nil;
+    FListBox.OnMouseUp := nil;
+    FListBox.OnDrawItem := nil;
+    FListBox.OnKeyDown := nil;
+    FListBox.OnMouseMove := nil;
+    FListBox.OnMouseLeave := nil;
+  end;
+  if Assigned(FForm) then
+  begin
+    FForm.OnDeactivate := nil;
+    FForm.OnHide := nil;
+  end;
+  // Release the separate popup before destroying its owner control.
+  FreeDropDown;
+  FreeAndNil(FFocusBorderAlphaColor);
   inherited Destroy;
+end;
+
+procedure TBCCheckComboBox.GetFocusBorderAlphaColorValue(out AColor: TColor; out AAlpha: byte);
+begin
+  AColor := FFocusBorderColor;
+  AAlpha := FFocusBorderOpacity;
+end;
+
+procedure TBCCheckComboBox.SetFocusBorderAlphaColorValue(AColor: TColor; AAlpha: byte);
+begin
+  if (FFocusBorderColor = AColor) and (FFocusBorderOpacity = AAlpha) then Exit;
+  FFocusBorderColor := AColor;
+  FFocusBorderOpacity := AAlpha;
+  { The focus border is part of the button's cached rendering. }
+  FButton.UpdateControl;
+  Invalidate;
+end;
+
+procedure TBCCheckComboBox.SetFocusBorderColor(AValue: TColor);
+begin
+  SetFocusBorderAlphaColorValue(AValue, FFocusBorderOpacity);
+end;
+
+procedure TBCCheckComboBox.SetFocusBorderOpacity(AValue: byte);
+begin
+  SetFocusBorderAlphaColorValue(FFocusBorderColor, AValue);
+end;
+
+procedure TBCCheckComboBox.SetFocusBorderAlphaColor(AValue: TBCLinkedColor);
+begin
+  FFocusBorderAlphaColor.Assign(AValue);
 end;
 
 procedure TBCCheckComboBox.Assign(Source: TPersistent);
 var
   src: TBCCheckComboBox;
+  i: Integer;
 begin
   if Source is TBCCheckComboBox then
   begin
+    if Source = Self then Exit;
     src := TBCCheckComboBox(Source);
     Button.Assign(src.Button);
+    Scaled := src.Scaled;
     Items.Assign(src.Items);
     ItemIndex := src.ItemIndex;
     DropDownBorderColor := src.DropDownBorderColor;
@@ -784,6 +1295,9 @@ begin
     DropDownCount := src.DropDownCount;
     DropDownHighlight := src.DropDownHighlight;
     DropDownFontHighlight := src.DropDownFontHighlight;
+    // Copy checked states
+    for i := 0 to Items.Count - 1 do
+      FListBox.State[i] := src.FListBox.State[i];
   end else
     inherited Assign(Source);
 end;
@@ -792,5 +1306,20 @@ procedure TBCCheckComboBox.Clear;
 begin
   Items.Clear;
 end;
+
+procedure TBCCheckComboBox.CheckAll;
+begin
+  EnsureListBox;
+  FListBox.CheckAll(cbChecked);
+  FListBox.Invalidate;
+end;
+
+procedure TBCCheckComboBox.UnCheckAll;
+begin
+  EnsureListBox;
+  FListBox.CheckAll(cbUnchecked);
+  FListBox.Invalidate;
+end;
+
 
 end.
