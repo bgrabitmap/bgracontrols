@@ -1736,7 +1736,8 @@ end;
 
 procedure TAlphaDriver.Tick(Sender: TObject);
 var F: TCustomForm; L: TComboBox; W: TPaintBox; I: integer; P: TBGRAPixel;
-  N, T: string; NamePixel, TextPixel: TBGRAPixel;
+  N: string;
+  Named, Displayed: TBGRAPixel;
 
   procedure CheckOpacity(A: byte; const Expected: string);
   begin
@@ -1852,17 +1853,13 @@ begin
             N := L.Items[I];
             if Pos(' / ', N) > 0 then
               N := Copy(N, 1, Pos(' / ', N) - 1);
-            { the value keeps an LCL name ('clSilver 78%'), but a CSS name
-              without LCL identifier is written as hex when translucent
-              ('#DCDCDCC8' for gainsboro) }
-            T := TEdit(F.FindComponent('ColorText')).Text;
-            NamePixel := StrToBGRA(N, BGRAPixelTransparent);
-            TextPixel := StrToBGRA(T, BGRAPixelTransparent);
-            Check((Pos(LowerCase(N), LowerCase(T)) > 0) or
-              ((NamePixel.alpha <> 0) and (TextPixel.alpha <> 0) and
-               (NamePixel.red = TextPixel.red) and (NamePixel.green = TextPixel.green) and
-               (NamePixel.blue = TextPixel.blue)),
-              'wheel list item ' + L.Items[I] + ' matches the value ' + T);
+            Check(TryCSSColor(N, Named), 'unknown CSS color in wheel list: ' + N);
+            N := TEdit(F.FindComponent('ColorText')).Text;
+            Check(TryBCColor(N, Displayed), 'invalid wheel RGBA value: ' + N);
+            Check((Displayed.red = Named.red) and (Displayed.green = Named.green) and
+              (Displayed.blue = Named.blue),
+              'wheel list item ' + L.Items[I] + ' matches the RGB value ' + N);
+            Check(Displayed.alpha = 200, 'wheel preserves the initial opacity: ' + N);
           end;
         end;
       aaSpinAlpha:
