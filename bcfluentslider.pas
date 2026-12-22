@@ -50,7 +50,7 @@ type
     function GetThumbPosition: TPoint;
     function GetThumbRadius: integer;
     function GetValueFromMouse(X, Y: single): integer;
-    function GetXYFromValue(v: integer): TPointF;
+    function GetXYFromValue(v: Int64): TPointF;
     procedure SetLineBkgColor(AValue: TColor);
     procedure SetLineColor(AValue: TColor);
     procedure SetMaxValue(AValue: integer);
@@ -309,7 +309,7 @@ end;
 
 procedure TBCFluentSlider.DrawTicks;
 var
-  v: integer;
+  v, tickCount: Int64;
   p: TPointF;
   x, y, tickSize, xy1, xy2: single;
   c: TBGRAPixel;
@@ -330,6 +330,10 @@ begin
   v:= (FMinValue div FTickFrequency)*FTickFrequency;
   if v < FMinValue then
     v+= FTickFrequency;
+  // Int64 avoids an endless loop when MaxValue is close to High(integer);
+  // ticks denser than one per pixel are not drawn
+  tickCount:= (Int64(FMaxValue) - v) div FTickFrequency + 1;
+  if tickCount > round(FFullRect.Width + FFullRect.Height) + 1 then exit;
 
   while v<= FMaxValue do
   begin
@@ -433,7 +437,7 @@ function TBCFluentSlider.GetValueFromMouse(X, Y: single): integer;
 
   function GetValPos(k: double): integer; inline;
   begin
-    Result:= round(FMinValue +(FMaxValue - FMinValue)*k);
+    Result:= round(FMinValue +(Int64(FMaxValue) - FMinValue)*k);
   end;
 
 var
@@ -488,7 +492,7 @@ begin
   inherited MouseLeave;
 end;
 
-function TBCFluentSlider.GetXYFromValue(v: integer): TPointF;
+function TBCFluentSlider.GetXYFromValue(v: Int64): TPointF;
 var
   k: double;
   R: TRectF;
@@ -496,7 +500,7 @@ var
 begin
   R:= InflateRectF(FFullRect, -FThumbRadius);
   if FMaxValue > FMinValue then
-    k:= (v- FMinValue)/(FMaxValue - FMinValue)
+    k:= (v- FMinValue)/(Int64(FMaxValue) - FMinValue)
   else
     k:= 0;
   p:= FCenterDrawRect;
@@ -530,7 +534,7 @@ begin
   R:= InflateRectF(FFullRect, -FThumbRadius);
   FCenterDrawRect := CenterOfRectF(FDrawRect);
   if FMaxValue > FMinValue then
-    k:= (FValue- FMinValue)/(FMaxValue - FMinValue)
+    k:= (Int64(FValue)- FMinValue)/(Int64(FMaxValue) - FMinValue)
   else
     k:= 0;
   p:= FCenterDrawRect;
